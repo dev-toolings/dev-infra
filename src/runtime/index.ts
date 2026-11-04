@@ -219,7 +219,7 @@ export class Runtime implements RuntimePort {
     if (!write) return { name, path, owner };
     mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
     const ownerMarker = `# DevHub-Owner=${owner}`;
-    const lines = [ownerMarker, "[Unit]", `Description=${component.name.replace(/[\0\r\n]/g, " ").replace(/%/g, "%%")}`, "[Service]", "Type=exec", `WorkingDirectory=${unitPath(cwd)}`, `ExecStart=${args.map(escapeUnit).join(" ")}`, "KillMode=control-group", "Restart=on-failure", "RestartSec=3s", "StartLimitIntervalSec=60s", "StartLimitBurst=3"];
+    const lines = [ownerMarker, "[Unit]", `Description=${component.name.replace(/[\0\r\n]/g, " ").replace(/%/g, "%%")}`, "StartLimitIntervalSec=60s", "StartLimitBurst=3", "[Service]", "Type=exec", `WorkingDirectory=${unitPath(cwd)}`, `ExecStart=${args.map(escapeUnit).join(" ")}`, "KillMode=control-group", "Restart=on-failure", "RestartSec=3s"];
     for (const ef of component.envFiles ?? []) { const file = resolve(cwd, ef); envFileCheck(file, canonical(project.root)); lines.push(`EnvironmentFile=${unitPath(canonical(file))}`); }
     if (component.limits?.memoryMb) lines.push(`MemoryMax=${component.limits.memoryMb}M`);
     if (component.limits?.tasks) lines.push(`TasksMax=${component.limits.tasks}`);
