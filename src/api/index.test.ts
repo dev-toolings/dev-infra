@@ -33,7 +33,7 @@ function setup(now = () => Date.now()) {
       scan: async () => [], preview: async () => { throw new Error("not used"); }, apply: async () => project,
     },
     operations: {
-      listOperations: () => operations, status: async () => ({ projectId: "sample", components: [] }),
+      listOperations: () => operations, status: async () => ({ projectId: "sample", components: [], missing: true }),
       submit: (...args: unknown[]) => { calls.push(args); return { id: "op1", projectId: "sample", action: "start", componentIds: ["api"], state: "queued", createdAt: "now", updatedAt: "now" }; },
       getOperation: () => { throw new Error("not found"); },
       logs: () => pendingLogs.current ?? Promise.resolve([{ seq: 1, time: "now", projectId: "sample", componentId: "api", stream: "stdout", message: "safe" }]),
@@ -314,6 +314,15 @@ describe("local API authentication", () => {
     expect((await preview.json()).error.code).toBe("source_forbidden");
     const command = await context.request("/api/v1/projects/sample/operations", { method: "POST", headers: auth, body: JSON.stringify({ action: "start", argv: ["sh", "-c", "id"] }) });
     expect(command.status).toBe(400);
+  });
+});
+
+describe("project status", () => {
+  test("tells the panel when the project folder is gone from disk", async () => {
+    const context = setup();
+    const { auth } = await paired(context);
+    const response = await context.request("/api/v1/projects/sample/status", { headers: auth });
+    expect((await response.json()).data).toMatchObject({ projectId: "sample", missing: true });
   });
 });
 

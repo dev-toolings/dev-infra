@@ -351,6 +351,8 @@ export const fr = {
   "{version} (shared)": "{version} (partagée)",
   "Unhealthy": "En erreur",
   "Unknown": "Inconnu",
+  "Folder not found": "Dossier introuvable",
+  "This folder no longer exists. Restore it, or remove the project.": "Ce dossier n'existe plus. Restaurez-le, ou supprimez le projet.",
   "Updated {date}": "Mise à jour le {date}",
   "Use": "Utiliser",
   "Use mapped source": "Utiliser la source référencée",

@@ -14,6 +14,7 @@ import {
   type ProjectStatus,
   type RuntimePort,
 } from "../contracts";
+import { existsSync } from "node:fs";
 import { resolveSelection } from "./graph";
 import { logger as defaultLogger, redactText, type LoggerLike } from "./logger";
 import { OperationsLogs } from "./logs";
@@ -115,7 +116,7 @@ export class Operations implements OperationsPort {
       try { return await this.runtime.check(project, component); }
       catch (error) { return { componentId: component.id, state: "unknown" as const, ready: false, detail: errorText(error).slice(0, 300) || "Status unavailable" }; }
     }));
-    return { projectId, components: statuses };
+    return { projectId, components: statuses, ...(existsSync(project.root) ? {} : { missing: true as const }) };
   }
 
   async logs(projectId: string, options: LogOptions = {}): Promise<LogEntry[]> {

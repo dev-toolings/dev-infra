@@ -141,7 +141,7 @@ function publicOperation(operation: ReturnType<AppServices["operations"]["getOpe
     updatedAt: operation.updatedAt, ...(operation.error ? { error: redactText(operation.error).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300) } : {}) };
 }
 function publicStatus(status: Awaited<ReturnType<AppServices["operations"]["status"]>>) {
-  return { projectId: status.projectId, components: status.components.map(({ componentId, state, ready, url, detail }) => ({ componentId, state, ready, url, ...(detail ? { detail: redactText(detail).slice(0, 300) } : {}) })) };
+  return { projectId: status.projectId, ...(status.missing ? { missing: true as const } : {}), components: status.components.map(({ componentId, state, ready, url, detail }) => ({ componentId, state, ready, url, ...(detail ? { detail: redactText(detail).slice(0, 300) } : {}) })) };
 }
 function publicScan(scan: ReturnType<AppServices["maintenance"]["getScan"]>) {
   return { id: scan.id, imageId: scan.imageId, state: scan.state, scannedAt: scan.scannedAt,

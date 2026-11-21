@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Action, CatalogPort, Component, LogEntry, Operation, Project, ProjectInput, Root, RuntimePort } from "../contracts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Operations } from "./index";
 
 const project: Project = {
@@ -166,4 +169,14 @@ test("listing operations first recovers those a dead process left running", () =
   catalog.recoverOperations = () => { recovered += 1; };
   operations.listOperations("sample");
   expect(recovered).toBe(1);
+});
+
+test("status flags a project whose folder is gone from disk", async () => {
+  const root = mkdtempSync(join(tmpdir(), "devhub-status-"));
+  const catalog = new MemoryCatalog();
+  catalog.projects[0]!.root = root;
+  const ops = new Operations({ catalog, runtime: runtime([]) });
+  expect((await ops.status("sample")).missing).toBeUndefined();
+  rmSync(root, { recursive: true });
+  expect((await ops.status("sample")).missing).toBe(true);
 });

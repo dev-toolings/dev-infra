@@ -16,7 +16,8 @@ export interface Component {
 export interface ProjectInput { id: string; name: string; root: string; components: Component[] }
 export interface Project extends ProjectInput { createdAt: string }
 export interface ComponentStatus { componentId: string; state: State; ready: boolean; detail?: string; url?: string }
-export interface ProjectStatus { projectId: string; components: ComponentStatus[] }
+/** `missing`: the project folder is gone from disk, so no action on it can work. */
+export interface ProjectStatus { projectId: string; components: ComponentStatus[]; missing?: true }
 export interface Operation {
  id: string; projectId: string; action: Action; componentIds: string[];
  state: "queued" | "running" | "succeeded" | "failed" | "unknown";
