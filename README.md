@@ -214,8 +214,7 @@ devhub db create myapp  # create a PostgreSQL database + role
 
 ```bash
 make up                          # start core + async
-make up-async                    # same as `make up` (kept for compat)
-make down                        # stop all
+make down                        # stop all, keep volumes
 make ps                          # status
 make doctor                      # diagnostics
 make dev                         # control panel (Vite on 5175) and its local API

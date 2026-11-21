@@ -152,7 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer count as unhealthy from their last health result.
 - `devhub up` / `devhub restart` now start the `async` profile (RabbitMQ) by
   default alongside `core`. Projects relying on AMQP no longer crash-loop after
-  a plain `devhub up`. `make up-async` remains an alias of `make up`.
+  a plain `devhub up`. `make up-async` is removed: `make up` covers it.
 - Limit DevHub to its eight shared services; remove application templates, agent
   generation, project/worktree commands, runtime commands and the Node profile.
   Remove the obsolete local overrides, generated Docker files and project registry
