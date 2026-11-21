@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { DevHubError, type Executor } from "@devhub/contracts";
+import { MAIN_FILE } from "../paths";
 
 const timerName = "devhub-feature-reconcile";
 const settings = ["DEVHUB_RECIPE_DIR", "DEVHUB_WORKTREE_ROOT", "DEVHUB_FEATURE_MAX_ACTIVE", "DEVHUB_FEATURE_MAX_BUILDS",
@@ -23,7 +24,7 @@ function quoted(value: string): string {
   return '"' + value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%").replaceAll("$", "$$") + '"';
 }
 
-export async function installFeatureTimer(run: Executor, stateDir: string, infraDir: string) {
+export async function installFeatureTimer(run: Executor, stateDir: string) {
   if (process.platform !== "linux") throw new DevHubError("The feature timer requires a Linux systemd user manager", "unsupported", 400);
   const config = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
   if (!isAbsolute(config)) throw new DevHubError("XDG_CONFIG_HOME must be absolute", "invalid_configuration", 400);
@@ -36,7 +37,7 @@ Description=Inspect and stop idle DevHub feature environments
 Type=oneshot
 UMask=0077
 ${environment.map((entry) => "Environment=" + quoted(entry)).join("\n")}
-ExecStart=${quoted(process.execPath)} --no-env-file ${quoted(join(infraDir, "src", "main.ts"))} env reconcile --json
+ExecStart=${quoted(process.execPath)} --no-env-file ${quoted(MAIN_FILE)} env reconcile --json
 `;
   mkdirSync(units, { recursive: true, mode: 0o700 });
   writeFileSync(join(units, timerName + ".service"), service, { mode: 0o600 });

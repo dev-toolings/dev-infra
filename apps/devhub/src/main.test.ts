@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { listen, LISTEN_HOST, stateDirectory, parseServeOptions, composeServices, type ManagerModules, superviseDev } from "./main";
+import { MAIN_FILE } from "./paths";
 test("controller explicitly binds loopback and rejects invalid ports", () => {
   let binding: { hostname: string; port: number } | undefined;
   listen(() => new Response("ok"), 8040, (options) => { binding = options; return {}; });
@@ -161,7 +162,7 @@ test("development mode runs a watched API next to Vite and stops both", async ()
     onSignal: (handler) => { stop = handler; },
   });
   await Bun.sleep(0);
-  expect(calls[0]!.slice(1)).toEqual(["--watch", "/checkout/src/main.ts", "serve", "--port", "8040", "--dev-origin", "http://localhost:5175"]);
+  expect(calls[0]!.slice(1)).toEqual(["--watch", MAIN_FILE, "serve", "--port", "8040", "--dev-origin", "http://localhost:5175"]);
   expect(env.DEVHUB_WATCHED_API).toBe("started");
   stop();
   expect(await running).toBe(0);

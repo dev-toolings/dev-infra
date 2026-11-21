@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { resolve, join, isAbsolute, sep } from "node:path";
-import { CHECKOUT_DIR } from "./paths";
+import { CHECKOUT_DIR, MAIN_FILE } from "./paths";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { ensureStateDir } from "./state";
 import { parseCliArgs } from "./cli/args";
@@ -137,7 +137,7 @@ export async function superviseDev(devOrigin: string, port: number, checkout: st
 } = {}): Promise<number> {
   const panel = await (deps.startPanel ?? startDevPanel)(devOrigin, checkout, port);
   const spawn = deps.spawn ?? ((argv, options) => Bun.spawn(argv, { ...options, stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
-  const api = spawn([process.execPath, "--watch", join(checkout, "src", "main.ts"), "serve", "--port", String(port), "--dev-origin", devOrigin], { cwd: checkout, env: { ...process.env, DEVHUB_WATCHED_API: panel.state } });
+  const api = spawn([process.execPath, "--watch", MAIN_FILE, "serve", "--port", String(port), "--dev-origin", devOrigin], { cwd: checkout, env: { ...process.env, DEVHUB_WATCHED_API: panel.state } });
   const stop = () => { api.kill(); panel.stop(); };
   (deps.onSignal ?? ((handler) => { for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, handler); }))(stop);
   const code = await api.exited;

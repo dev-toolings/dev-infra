@@ -152,7 +152,7 @@ const USAGE = [
   "  security is an alias for maintenance.",
   "  infra <arguments...> passes all arguments to the existing Bash CLI.",
   "",
-  "Controller commands handled by src/main.ts:",
+  "Controller commands handled by apps/devhub/src/main.ts:",
   "  serve [--port 8040] [--dev | --dev-origin http://localhost:5175]",
   "        --dev also starts the Vite panel server and stops it with the controller",
   "  pair",
@@ -704,7 +704,7 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
   }
 
   if (command === "serve" || command === "pair") {
-    usageError("The " + command + " command is handled by src/main.ts.");
+    usageError("The " + command + " command is handled by apps/devhub/src/main.ts.");
   }
 
   if (command === "setup") {

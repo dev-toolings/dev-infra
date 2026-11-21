@@ -816,5 +816,5 @@ export class Environments {
       capabilities: { pause: false, snapshots: false, diskQuotas: false, distributed: false, remoteDocker: false },
     };
   }
-  installTimer() { return installFeatureTimer(this.run, this.options.stateDir, this.options.infraDir); }
+  installTimer() { return installFeatureTimer(this.run, this.options.stateDir); }
 }

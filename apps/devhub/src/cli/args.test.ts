@@ -199,8 +199,8 @@ test("maintenance selectors and security alias parse typed input only", () => {
 });
 
 test("serve and pair remain owned by the composition entry point", () => {
-  expect(() => parseCliArgs(["serve"])).toThrow("handled by src/main.ts");
-  expect(() => parseCliArgs(["pair"])).toThrow("handled by src/main.ts");
+  expect(() => parseCliArgs(["serve"])).toThrow("handled by apps/devhub/src/main.ts");
+  expect(() => parseCliArgs(["pair"])).toThrow("handled by apps/devhub/src/main.ts");
 });
 
  test("inherited option names are rejected without echoing option values", () => {
