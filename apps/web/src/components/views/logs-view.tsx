@@ -1,6 +1,6 @@
 import { t } from "../../lib/i18n";
 import { ArrowDown, Pause, Play, Trash2 } from "lucide-react";
-import type { LogEntry, PublicComponent } from "../../../../../src/contracts";
+import type { LogEntry, PublicComponent } from "@devhub/contracts";
 import { MAX_LOG_ENTRIES } from "../../lib/use-log-stream";
 import { useStickToBottom } from "../../lib/use-stick-to-bottom";
 import { Badge } from "../ui/badge";

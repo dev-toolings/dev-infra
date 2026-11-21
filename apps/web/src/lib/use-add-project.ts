@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { PublicDetection, PublicProject, PublicSetupPlan, Root, SetupInput } from "../../../../src/contracts";
+import type { PublicDetection, PublicProject, PublicSetupPlan, Root, SetupInput } from "@devhub/contracts";
 import { createProject, discover, errorMessage, isAbortError, listPresets, listRoots, previewProject } from "./api";
 import type { Lifetime } from "./use-lifetime";
 import { useResource } from "./use-resource";

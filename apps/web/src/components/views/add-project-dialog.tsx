@@ -1,7 +1,7 @@
 import { t, translate } from "../../lib/i18n";
 import * as React from "react";
 import { FileText, FolderPlus, FolderSearch, Plus, WandSparkles } from "lucide-react";
-import type { Preset, PublicComponent, PublicDetection, PublicSetupPlan, Root, SetupInput } from "../../../../../src/contracts";
+import type { Preset, PublicComponent, PublicDetection, PublicSetupPlan, Root, SetupInput } from "@devhub/contracts";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";

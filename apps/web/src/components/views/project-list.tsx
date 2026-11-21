@@ -1,7 +1,7 @@
 import { t } from "../../lib/i18n";
 import * as React from "react";
 import { FolderGit2, FolderX, LoaderCircle, Trash2 } from "lucide-react";
-import type { ProjectStatus, PublicProject } from "../../../../../src/contracts";
+import type { ProjectStatus, PublicProject } from "@devhub/contracts";
 import { errorMessage, isAbortError } from "../../lib/api";
 import { plainClick, routePath } from "../../lib/router";
 import { cn } from "../../lib/utils";

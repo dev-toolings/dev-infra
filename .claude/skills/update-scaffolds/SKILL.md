@@ -17,15 +17,15 @@ version and still teach an outdated pattern.
 
 | Stack | Generator | Pins in `data/versions.json` | Official docs |
 |---|---|---|---|
-| Hono | `src/create/hono.ts`, `src/create/node.ts` | `npm`, `images.bun`, `lines.node` | https://hono.dev/docs/guides/best-practices |
-| FastAPI | `src/create/fastapi.ts`, `src/create/python.ts` | `PyPI`, `lines.python` | https://fastapi.tiangolo.com/tutorial/bigger-applications/ |
-| Symfony | `src/create/symfony.ts`, `src/create/php-shared.ts`, `src/create/php.ts` | `lines.symfony`, `Packagist`, `lines.php`, `images.composer` | https://symfony.com/doc/current/best_practices.html |
-| API Platform | `src/create/symfony.ts`, `src/create/php.ts` | `Packagist`, `symfony/twig-bundle` of `lines.symfony` | https://api-platform.com/docs/core/upgrade-guide/ |
-| Laravel | `src/create/laravel.ts`, `src/create/php-shared.ts`, `src/create/php.ts` | `Packagist`, `lines.php`, `images.composer` | https://laravel.com/docs/structure |
-| FrankenPHP | `TOOLCHAINS.composer` in `src/imports/index.ts` | `lines.php` | https://frankenphp.dev/docs/docker/ and https://laravel.com/docs/octane |
+| Hono | `apps/devhub/src/create/hono.ts`, `apps/devhub/src/create/node.ts` | `npm`, `images.bun`, `lines.node` | https://hono.dev/docs/guides/best-practices |
+| FastAPI | `apps/devhub/src/create/fastapi.ts`, `apps/devhub/src/create/python.ts` | `PyPI`, `lines.python` | https://fastapi.tiangolo.com/tutorial/bigger-applications/ |
+| Symfony | `apps/devhub/src/create/symfony.ts`, `apps/devhub/src/create/php-shared.ts`, `apps/devhub/src/create/php.ts` | `lines.symfony`, `Packagist`, `lines.php`, `images.composer` | https://symfony.com/doc/current/best_practices.html |
+| API Platform | `apps/devhub/src/create/symfony.ts`, `apps/devhub/src/create/php.ts` | `Packagist`, `symfony/twig-bundle` of `lines.symfony` | https://api-platform.com/docs/core/upgrade-guide/ |
+| Laravel | `apps/devhub/src/create/laravel.ts`, `apps/devhub/src/create/php-shared.ts`, `apps/devhub/src/create/php.ts` | `Packagist`, `lines.php`, `images.composer` | https://laravel.com/docs/structure |
+| FrankenPHP | `TOOLCHAINS.composer` in `apps/devhub/src/imports/index.ts` | `lines.php` | https://frankenphp.dev/docs/docker/ and https://laravel.com/docs/octane |
 
-Options and their defaults live in `src/create/catalog.ts`, agent instructions in
-`src/create/agents.ts`, checks and install commands in `recipe()` of `src/create/index.ts`.
+Options and their defaults live in `apps/devhub/src/create/catalog.ts`, agent instructions in
+`apps/devhub/src/create/agents.ts`, checks and install commands in `recipe()` of `apps/devhub/src/create/index.ts`.
 `check:scaffolds` does not run the steps of `AGENT_FEATURE`: after a major version, run them
 on a generated project.
 
@@ -47,8 +47,8 @@ on a generated project.
 
 ```sh
 bun run check:scaffolds            # each code option, or: node, python, php
-bun test src/create
-bunx tsc --noEmit -p tsconfig.json
+bun test apps/devhub/src/create
+bunx tsc --noEmit -p apps/devhub/tsconfig.json
 ```
 
 If a database adapter changed, or a pin of an ORM, its migration tool or `postgres` moved,
@@ -58,7 +58,7 @@ database in `infra-postgres`, then drop that database and its role.
 ## Boundaries
 
 - Keep exact pins in `data/versions.json`. A release line also lives in
-  `src/create/catalog.ts`, and the PHP floor in `composer()` of `src/create/php.ts`: move them together, or
+  `apps/devhub/src/create/catalog.ts`, and the PHP floor in `composer()` of `apps/devhub/src/create/php.ts`: move them together, or
   the catalog offers a line with no image and falls back to the first one.
 - A new default or a removed option is a behavior change: ask first.
 - Do not start a dev server or build an image to check a template, unless the user asks.
@@ -71,11 +71,11 @@ database in `infra-postgres`, then drop that database and its role.
   and text that it does not build or run.
 - `check:scaffolds` installs `runtime=node` projects with Bun, so it misses an npm peer
   conflict, which would stop a real creation. After moving an npm pin, read the peer ranges.
-- `src/create/php-shared.ts` has to pass both PHP-CS-Fixer and Pint: where they disagree,
+- `apps/devhub/src/create/php-shared.ts` has to pass both PHP-CS-Fixer and Pint: where they disagree,
   `styleOf()` writes each form.
 - FrankenPHP needs `setcap -r` under `cap_drop: ALL`, and `/config` and `/data` owned by the
   user: `check:scaffolds` proves neither. After moving its image, ask the user to allow a real project, and report the path as unverified without it.
-- A Symfony 7.4 project stays on 7.4 only through `LINE_COMPONENTS` in `src/create/php.ts`:
+- A Symfony 7.4 project stays on 7.4 only through `LINE_COMPONENTS` in `apps/devhub/src/create/php.ts`:
   after a new dependency, look for `v8` in its `composer.lock`.
 - Pest accepts a single PHPUnit patch and installs it, so PHPUnit has no pin. It also needs
   `symfony/process` 8: keep `process` out of `LINE_COMPONENTS`, it stays a dev dependency.
@@ -87,7 +87,7 @@ database in `infra-postgres`, then drop that database and its role.
 - `composer analyse` of Symfony warms the dev cache first: `phpstan-symfony` reads the
   container XML there, and PHPStan fails if the file is missing.
 - `.env` of Symfony and `.env.example` of Laravel copy the official skeletons: compare them
-  after a major version. `frameworkEnv()` in `src/create/env.ts` maps DevHub variables to theirs.
+  after a major version. `frameworkEnv()` in `apps/devhub/src/create/env.ts` maps DevHub variables to theirs.
 - A health check of Symfony needs its tag: `instanceof()` only reaches services defined after it.
 - Never point `watch` at what the app writes (`var/`, `storage/`): workers restart in a loop.
 - `touch` does not trigger `bun --hot`. Append to the file, and confirm the reload count.

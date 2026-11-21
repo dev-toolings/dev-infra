@@ -7,7 +7,7 @@ import { useLifetime } from "./lib/use-lifetime";
 import { useLogStream } from "./lib/use-log-stream";
 import { useMaintenance } from "./lib/use-maintenance";
 import { useResource } from "./lib/use-resource";
-import type { Operation } from "../../../src/contracts";
+import type { Operation } from "@devhub/contracts";
 import { DEFAULT_CONTAINER_STATE, useRoute, type MaintenanceTab } from "./lib/router";
 import { ErrorToast } from "./components/error-toast";
 import { ProjectPicker } from "./components/project-picker";

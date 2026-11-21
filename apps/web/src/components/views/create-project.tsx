@@ -2,7 +2,7 @@ import { t } from "../../lib/i18n";
 import * as React from "react";
 import { Box, Check, Code, Eye, FolderPlus, Laptop, Pencil, Play, X } from "lucide-react";
 import { ToggleGroup } from "radix-ui";
-import type { CreateDraft, CreateInput, CreateMode, CreatePlan, DockerCustom, Operation, PublicProject, StackChoice, StackDefinition, StackOption, VersionReport } from "../../../../../src/contracts";
+import type { CreateDraft, CreateInput, CreateMode, CreatePlan, DockerCustom, Operation, PublicProject, StackChoice, StackDefinition, StackOption, VersionReport } from "@devhub/contracts";
 import { createNewProject, errorMessage, getVersions, isAbortError, listRoots, listStacks, previewCreation } from "../../lib/api";
 import type { Lifetime } from "../../lib/use-lifetime";
 import { useResource } from "../../lib/use-resource";

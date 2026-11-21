@@ -1,6 +1,6 @@
 import * as React from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
-import type { VersionItem, VersionState } from "../../../../../src/contracts";
+import type { VersionItem, VersionState } from "@devhub/contracts";
 import { checkVersions, errorMessage, getVersions, isAbortError } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import type { Lifetime } from "../../lib/use-lifetime";

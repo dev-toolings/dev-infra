@@ -1,7 +1,7 @@
 import { t } from "../../lib/i18n";
 import * as React from "react";
 import { BadgeCheck, CircleAlert, FileCode2, LoaderCircle, SearchCheck, ShieldAlert } from "lucide-react";
-import type { PublicChange, PublicProject, RemediationInput } from "../../../../../src/contracts";
+import type { PublicChange, PublicProject, RemediationInput } from "@devhub/contracts";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";

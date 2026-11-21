@@ -296,11 +296,11 @@ main() {
   case "$cmd" in
     env)
       command -v bun >/dev/null 2>&1 || { echo "Bun is required for 'env'." >&2; exit 1; }
-      exec bun --no-env-file "$DEVHUB_CHECKOUT_DIR/src/main.ts" "$cmd" "$@"
+      exec bun --no-env-file "$DEVHUB_CHECKOUT_DIR/apps/devhub/src/main.ts" "$cmd" "$@"
       ;;
     root|project|import|new|maintenance|security|setup|serve|pair|presets|versions|exec|proxy|mcp)
       command -v bun >/dev/null 2>&1 || { echo "Bun is required for '$cmd'. Install it for your user with: curl -fsSL https://bun.sh/install | bash" >&2; exit 1; }
-      exec bun "$DEVHUB_CHECKOUT_DIR/src/main.ts" "$cmd" "$@"
+      exec bun "$DEVHUB_CHECKOUT_DIR/apps/devhub/src/main.ts" "$cmd" "$@"
       ;;
     infra)
       cmd="${1:-help}"

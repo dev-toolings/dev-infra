@@ -22,7 +22,7 @@ import type {
   Scan,
   SetupInput,
   StackDefinition,
-} from "../../../../src/contracts";
+} from "@devhub/contracts";
 
 /**
  * Typed same-origin client for the DevHub V2 HTTP contract. This module is the only

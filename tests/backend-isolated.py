@@ -10,7 +10,7 @@ import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent)
-parser.add_argument("--test-path", default="src")
+parser.add_argument("--test-path", default="apps/devhub/src")
 parser.add_argument("--deny-git", action="store_true")
 args = parser.parse_args()
 bun = shutil.which("bun")

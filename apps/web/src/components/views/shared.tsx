@@ -1,6 +1,6 @@
 import { locale, t } from "../../lib/i18n";
 import type { ReactNode } from "react";
-import type { ProjectStatus, PublicProject, State } from "../../../../../src/contracts";
+import type { ProjectStatus, PublicProject, State } from "@devhub/contracts";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Skeleton } from "../ui/skeleton";

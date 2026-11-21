@@ -107,6 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`devhub serve`, `devhub pair`) and a connected React control panel.
 
 ### Changed
+- The repository is a set of Bun workspaces: the manager moves from `src/` to `apps/devhub/`,
+  and the types shared with the panel to `packages/contracts/`. Run `bun install` after
+  pulling. Commands, services, containers and volumes do not change.
 - A new project or component ID must be lowercase (`devhub project add --id Shop` is refused):
   the runtime only starts, stops and reads lowercase IDs, so such a project could never run.
 - The new project page has three steps: the Docker settings moved beside the Dockerfile, in

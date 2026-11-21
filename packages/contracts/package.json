@@ -1,0 +1,6 @@
+{
+  "name": "@devhub/contracts",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts"
+}

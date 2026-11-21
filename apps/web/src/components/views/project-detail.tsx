@@ -1,6 +1,6 @@
 import { t, translate } from "../../lib/i18n";
 import { ArrowDown, Check, ChevronRight, ChevronsUpDown, Container, ExternalLink, Play, RotateCcw, Square, SquareTerminal, Stethoscope } from "lucide-react";
-import type { Action, ComponentStatus, LogEntry, Operation, ProjectStatus, PublicComponent, PublicProject, State } from "../../../../../src/contracts";
+import type { Action, ComponentStatus, LogEntry, Operation, ProjectStatus, PublicComponent, PublicProject, State } from "@devhub/contracts";
 import { plainClick, routePath } from "../../lib/router";
 import { useStickToBottom } from "../../lib/use-stick-to-bottom";
 import { cn } from "../../lib/utils";

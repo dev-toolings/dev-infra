@@ -1,7 +1,9 @@
 # AGENTS.md
 
-DevHub: shared Docker Compose services, a Bun/TypeScript manager (`src/`: CLI and
-loopback API) and a React control panel (`apps/web/`). `bin/devhub` is the Bash entry point.
+DevHub: shared Docker Compose services, a Bun/TypeScript manager (`apps/devhub/`: CLI,
+loopback API and MCP) and a React control panel (`apps/web/`), Bun workspaces that share
+their types through `packages/contracts/`. `bin/devhub` is the Bash entry point.
+`CHECKOUT_DIR` (`apps/devhub/src/paths.ts`) is the only place that locates the checkout.
 
 ## Checks (same as CI)
 

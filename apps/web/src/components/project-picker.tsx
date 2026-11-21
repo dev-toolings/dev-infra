@@ -1,5 +1,5 @@
 import { t } from "../lib/i18n";
-import type { PublicProject } from "../../../../src/contracts";
+import type { PublicProject } from "@devhub/contracts";
 import { Label } from "./ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 

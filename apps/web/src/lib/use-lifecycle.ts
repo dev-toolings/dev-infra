@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import * as React from "react";
-import type { Action, Operation } from "../../../../src/contracts";
+import type { Action, Operation } from "@devhub/contracts";
 import { errorMessage, isAbortError, submitOperation, waitForOperation } from "./api";
 import type { Lifetime } from "./use-lifetime";
 

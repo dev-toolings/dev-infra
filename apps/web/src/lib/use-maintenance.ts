@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { PublicChange, RemediationInput, Scan } from "../../../../src/contracts";
+import type { PublicChange, RemediationInput, Scan } from "@devhub/contracts";
 import { activateChange, applyChange, errorMessage, isAbortError, listChanges, listScans, previewChange, scanImage, validateChange } from "./api";
 import type { Lifetime } from "./use-lifetime";
 import { useResource } from "./use-resource";

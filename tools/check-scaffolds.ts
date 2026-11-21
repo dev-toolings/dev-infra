@@ -5,9 +5,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { recipe } from "../src/create";
-import { STACKS } from "../src/create/catalog";
-import type { StackDefinition } from "../src/contracts";
+import { recipe } from "../apps/devhub/src/create";
+import { STACKS } from "../apps/devhub/src/create/catalog";
+import type { StackDefinition } from "../packages/contracts/src";
 
 const ALL_SERVICES = ["postgres", "redis", "mailpit"];
 

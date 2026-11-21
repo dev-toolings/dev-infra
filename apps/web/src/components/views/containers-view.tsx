@@ -2,7 +2,7 @@ import { t } from "../../lib/i18n";
 import { containerService, ServiceIcon } from "../service-icon";
 import * as React from "react";
 import { Box, ExternalLink } from "lucide-react";
-import type { ContainerInfo } from "../../../../../src/contracts";
+import type { ContainerInfo } from "@devhub/contracts";
 import { DEFAULT_CONTAINER_STATE, type ContainerState } from "../../lib/router";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";

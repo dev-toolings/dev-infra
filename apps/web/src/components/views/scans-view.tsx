@@ -1,7 +1,7 @@
 import { t } from "../../lib/i18n";
 import * as React from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle, ScanLine, ShieldCheck } from "lucide-react";
-import type { ContainerInfo, Finding, Scan, PublicChange } from "../../../../../src/contracts";
+import type { ContainerInfo, Finding, Scan, PublicChange } from "@devhub/contracts";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";

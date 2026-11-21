@@ -1,7 +1,7 @@
 import { t, translate } from "../../lib/i18n";
 import * as React from "react";
 import { ArrowUp, Folder, FolderPlus } from "lucide-react";
-import type { DirectoryListing, Root } from "../../../../../src/contracts";
+import type { DirectoryListing, Root } from "@devhub/contracts";
 import { addRoot, errorMessage, isAbortError, listDirectories } from "../../lib/api";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";

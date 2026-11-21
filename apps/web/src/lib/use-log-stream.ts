@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { LogEntry } from "../../../../src/contracts";
+import type { LogEntry } from "@devhub/contracts";
 import { ApiRequestError, errorMessage, isAbortError, isUnauthorized, sleep, streamLogs } from "./api";
 
 export const MAX_LOG_ENTRIES = 1000;
