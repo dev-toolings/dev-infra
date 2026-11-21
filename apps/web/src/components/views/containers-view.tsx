@@ -171,7 +171,7 @@ export function ContainersView({ containers, loading = false, error, filter, onF
                         className="flex w-full min-w-0 items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                       >
                         <StatusDot tone={tone} />
-                        <ServiceIcon name={containerService(container.name) ?? ""} className="text-muted-foreground" />
+                        <ServiceIcon name={containerService(container.name) ?? ""} className="text-muted-foreground" colored />
                         <span className="truncate font-medium">{container.name}</span>
                         {container.projectId ? <Badge variant="outline" size="sm">{t("Linked")}</Badge> : null}
                       </button>

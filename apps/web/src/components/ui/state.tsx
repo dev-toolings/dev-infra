@@ -27,7 +27,7 @@ export const EmptyState = React.forwardRef<HTMLElement, EmptyStateProps>(
           <h2 id={titleId} className="text-sm font-semibold tracking-tight text-foreground">{title}</h2>
           {description ? <p id={descriptionId} className="text-xs leading-relaxed text-muted-foreground">{description}</p> : null}
         </div>
-        {action ? <div className="pt-1">{action}</div> : null}
+        {action ? <div className="flex flex-wrap items-center justify-center gap-2 pt-1">{action}</div> : null}
       </section>
     );
   },
@@ -58,7 +58,7 @@ export const ErrorState = React.forwardRef<HTMLElement, ErrorStateProps>(
           <h2 id={titleId} className="text-sm font-semibold tracking-tight text-foreground">{title}</h2>
           <p id={descriptionId} className="text-xs leading-relaxed text-muted-foreground">{description}</p>
         </div>
-        {action ? <div className="pt-1">{action}</div> : null}
+        {action ? <div className="flex flex-wrap items-center justify-center gap-2 pt-1">{action}</div> : null}
       </section>
     );
   },

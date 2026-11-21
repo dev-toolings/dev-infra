@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { EmptyState, ErrorState } from "../ui/state";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { safeHttpUrl } from "./shared";
 
 const REFRESH_MS = 5000;
@@ -131,10 +132,12 @@ export function EnvironmentsView() {
           <form className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end" onSubmit={submitCreate}>
             <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="environment-project">{t("Recipe")}</Label>
-              <select id="environment-project" name="project" required value={recipeId} onChange={(event) => setRecipeId(event.target.value)} className="h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm">
-                <option value="">{t("Choose a recipe")}</option>
-                {recipeOptions.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.id}</option>)}
-              </select>
+              <Select name="project" value={recipeId} onValueChange={setRecipeId} disabled={recipeOptions.length === 0}>
+                <SelectTrigger id="environment-project" className="w-full min-w-0"><SelectValue placeholder={t("Choose a recipe")} /></SelectTrigger>
+                <SelectContent>
+                  {recipeOptions.map((recipe) => <SelectItem key={recipe.id} value={recipe.id}>{recipe.id}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
             <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="environment-feature">{t("Feature name")}</Label>
