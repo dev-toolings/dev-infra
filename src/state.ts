@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { CHECKOUT_DIR } from "./paths";
 
 const PROJECT_MARKERS = [
   ".git",
@@ -63,7 +64,7 @@ function assertOutsideProtectedPaths(statePath: string, infraDir?: string): void
   const configuredHome = process.env.HOME;
   const home = resolve(configuredHome || homedir());
   const protectedPaths = [
-    infraDir === undefined ? resolve(import.meta.dir, "..") : infraDir,
+    infraDir === undefined ? CHECKOUT_DIR : infraDir,
     process.env.DEVHUB_DIR,
     join(home, ".local", "share", "devhub"),
   ].filter((path): path is string => Boolean(path));

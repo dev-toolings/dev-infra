@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { CHECKOUT_DIR } from "../paths";
 import { parseDocument, stringify } from "yaml";
 import { DevHubError, type CatalogPort, type Change, type Component, type ContainerInfo, type Executor, type Finding, type MaintenancePort, type Project, type RemediationInput, type RuntimePort, type Scan, type ValidationEvidence } from "../contracts";
 import { gitRun } from "../git";
@@ -137,7 +138,7 @@ export class Maintenance implements MaintenancePort {
 
   private assertUnprotected(path: string): void {
     const target = canonical(path);
-    const protectedPaths = [resolve(import.meta.dir, "../.."), this.stateDir, process.env.DEVHUB_DIR, join(resolve(process.env.HOME || homedir()), ".local/share/devhub")].filter((x): x is string => !!x);
+    const protectedPaths = [CHECKOUT_DIR, this.stateDir, process.env.DEVHUB_DIR, join(resolve(process.env.HOME || homedir()), ".local/share/devhub")].filter((x): x is string => !!x);
     for (const raw of protectedPaths) {
       const protectedPath = resolve(raw);
       if (within(target, protectedPath) || within(protectedPath, target)) throw fail("Maintenance target overlaps protected DevHub data", "unsafe_path", 403);

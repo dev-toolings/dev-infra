@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { CHECKOUT_DIR } from "../paths";
 import { createInterface } from "node:readline";
 import { DevHubError, type Action, type AppServices } from "../contracts";
 import type { Environment } from "../environments/types";
@@ -112,7 +113,7 @@ export async function handleMcp(message: unknown, tools: Tool[]): Promise<Record
   if (request.id === undefined) return undefined;
   switch (request.method) {
     case "initialize": {
-      const version = readFileSync(resolve(import.meta.dir, "../../VERSION"), "utf8").trim();
+      const version = readFileSync(resolve(CHECKOUT_DIR, "VERSION"), "utf8").trim();
       // PROTOCOL is the only version this server speaks, so it is the answer whatever the client asked for.
       return reply({ protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "devhub", version } });
     }

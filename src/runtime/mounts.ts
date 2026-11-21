@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { CHECKOUT_DIR } from "../paths";
 import { DevHubError } from "../contracts";
 
 /** Subset of `docker compose config --format json` used by the mount policy. */
@@ -29,7 +30,7 @@ export function sharedVolumeName(name: string): boolean {
 export function protectedHostPaths(stateDir: string): string[] {
   // Docker storage roots back every named volume, including the shared infra volumes, so they are protected as a whole.
   const home = resolve(process.env.HOME || homedir());
-  return ["/var/run/docker.sock", "/run/docker.sock", "/var/lib/docker", "/var/lib/containerd", join(home, ".local/share/docker"), resolve(import.meta.dir, "../.."), stateDir, process.env.DEVHUB_DIR, join(resolve(process.env.HOME || homedir()), ".local/share/devhub")]
+  return ["/var/run/docker.sock", "/run/docker.sock", "/var/lib/docker", "/var/lib/containerd", join(home, ".local/share/docker"), CHECKOUT_DIR, stateDir, process.env.DEVHUB_DIR, join(resolve(process.env.HOME || homedir()), ".local/share/devhub")]
     .filter((x): x is string => !!x).flatMap((p) => [...new Set([resolve(p), canonicalHostPath(p)])]);
 }
 /**

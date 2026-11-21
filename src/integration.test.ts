@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { CHECKOUT_DIR } from "./paths";
 import { composeServices, type ManagerModules } from "./main";
 import { Catalog } from "./catalog/index";
 import { Discovery } from "./discovery/index";
@@ -64,7 +65,7 @@ beforeAll(() => {
   writeFileSync(join(backend, ".env"), "APP_SECRET=do-not-leak\nCOMPOSE_PROJECT_NAME=shop\n");
   writeFileSync(join(frontend, "package.json"), JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: "^7.0.0" } }));
   const modules = { Catalog, Discovery, Runtime, Operations, Maintenance, Imports, Creator, Versions } as unknown as ManagerModules;
-  services = composeServices(modules, fakeExecutor, state, resolve(import.meta.dir, ".."));
+  services = composeServices(modules, fakeExecutor, state, CHECKOUT_DIR);
   services.catalog.addRoot(root, "Projects");
 });
 afterAll(() => {

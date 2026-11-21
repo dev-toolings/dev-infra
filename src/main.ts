@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { resolve, join, isAbsolute, sep } from "node:path";
+import { CHECKOUT_DIR } from "./paths";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { ensureStateDir } from "./state";
 import { parseCliArgs } from "./cli/args";
@@ -54,7 +55,7 @@ export function composeServices(modules: ManagerModules, executor: Executor, sta
 export async function services(stateDir = stateDirectory(), reservedPorts = CONTROLLER_PORTS): Promise<AppServices> {
   const [catalogModule, discoveryModule, runtimeModule, operationsModule, securityModule, importsModule, createModule, versionsModule] = await Promise.all(["catalog", "discovery", "runtime", "operations", "security", "imports", "create", "versions"].map(moduleAt));
   const { execCommand } = await import("./runtime/" + "executor.ts") as { execCommand: Executor };
-  return composeServices({ Catalog: catalogModule.Catalog, Runtime: runtimeModule.Runtime, Discovery: discoveryModule.Discovery, Operations: operationsModule.Operations, Maintenance: securityModule.Maintenance, Imports: importsModule.Imports, Creator: createModule.Creator, Versions: versionsModule.Versions }, execCommand, stateDir, resolve(import.meta.dir, ".."), reservedPorts);
+  return composeServices({ Catalog: catalogModule.Catalog, Runtime: runtimeModule.Runtime, Discovery: discoveryModule.Discovery, Operations: operationsModule.Operations, Maintenance: securityModule.Maintenance, Imports: importsModule.Imports, Creator: createModule.Creator, Versions: versionsModule.Versions }, execCommand, stateDir, CHECKOUT_DIR, reservedPorts);
 }
 
 export function parseServeOptions(argv: string[]): { port: number; devOrigin?: string } {
@@ -184,7 +185,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // Development mode turns on the colored key=value terminal logger unless the operator chose a mode.
   if (serveOptions?.devOrigin) process.env.DEVHUB_ENV ??= "development";
   const watchedPanel = process.env.DEVHUB_WATCHED_API as "started" | "reused" | undefined;
-  if (serveOptions?.devOrigin && !watchedPanel) return superviseDev(serveOptions.devOrigin, serveOptions.port, resolve(import.meta.dir, ".."));
+  if (serveOptions?.devOrigin && !watchedPanel) return superviseDev(serveOptions.devOrigin, serveOptions.port, CHECKOUT_DIR);
   const stateDir = ensureStateDir(stateDirectory());
   const api = argv[0] === "serve" || argv[0] === "pair" ? await moduleAt("api") : undefined;
   if (argv[0] === "pair") {
@@ -210,8 +211,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...devHosts.map((host) => `http://${host}`)];
     const hostnames = [`127.0.0.1:${port}`, `localhost:${port}`, ...devHosts];
     const app = api!.createApp(appServices, { stateDir, hostnames, origins });
-    const distDir = resolve(import.meta.dir, "..", "apps", "web", "dist");
-    const checkout = resolve(import.meta.dir, "..");
+    const distDir = join(CHECKOUT_DIR, "apps", "web", "dist");
+    const checkout = CHECKOUT_DIR;
     listen(controllerFetch(app, distDir), port);
     // Idle features are stopped even without the reconcile timer; Caddy follows the projects created meanwhile.
     setInterval(() => { void (appServices.environments?.reconcile() ?? Promise.resolve()).then(() => appServices.projects.syncProxy()).catch((error: unknown) => process.stderr.write(`devhub: feature reconcile failed: ${error instanceof Error ? error.message : "unknown error"}\n`)); }, 15 * 60_000).unref();
@@ -221,7 +222,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   try {
     const cli = await moduleAt("cli");
     const { execCommand } = await import("./runtime/" + "executor.ts") as { execCommand: Executor };
-    return await cli.runCli(argv, appServices, { stateDir, infraDir: resolve(import.meta.dir, ".."), run: guardExecutor(execCommand) });
+    return await cli.runCli(argv, appServices, { stateDir, infraDir: CHECKOUT_DIR, run: guardExecutor(execCommand) });
   } finally { appServices.catalog.close(); }
 }
 if (import.meta.main) main().then((code) => { process.exitCode = code; }).catch((error: unknown) => {

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, readdirSync, statSync, unlinkSync, rmdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { CHECKOUT_DIR } from "../paths";
 import { parseDocument } from "yaml";
 import { DevHubError, type CatalogPort, type Component, type Detection, type DiscoveryPort, type Executor, type PlannedFile, type Preset, type Project, type ProjectInput, type SetupInput, type SetupPlan } from "../contracts";
 import { classifyManifests, parseMakeTargets } from "./manifests";
@@ -156,7 +157,7 @@ function candidateDirectories(root: string, depth: number, ctx: ScanContext): st
 function isProtected(path: string): boolean {
   const configuredState = process.env.XDG_STATE_HOME && isAbsolute(process.env.XDG_STATE_HOME)
     ? join(process.env.XDG_STATE_HOME, "devhub") : join(homedir(), ".local", "state", "devhub");
-  const candidates = [resolve(import.meta.dir, "../.."), join(homedir(), ".local", "share", "devhub"), process.env.DEVHUB_DIR, configuredState].filter((x): x is string => Boolean(x));
+  const candidates = [CHECKOUT_DIR, join(homedir(), ".local", "share", "devhub"), process.env.DEVHUB_DIR, configuredState].filter((x): x is string => Boolean(x));
   const target = resolve(path);
   return candidates.some((candidate) => { const protectedPath = resolve(candidate); return target === protectedPath || within(target, protectedPath); });
 }

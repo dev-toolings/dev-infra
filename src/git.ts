@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync, readFileSync, existsSync } from "node:fs";
 import { resolve, dirname, join, sep } from "node:path";
+import { CHECKOUT_DIR } from "./paths";
 import { homedir } from "node:os";
 import type { ExecOptions, Executor, ExecResult } from "./contracts";
 import { DevHubError } from "./contracts";
@@ -37,7 +38,7 @@ export async function gitRun(run: Executor, argv: string[], options: ExecOptions
   let requested = resolve(options.cwd ?? process.cwd());
   for (let index = 0; index < location.length; index += 2) requested = resolve(requested, location[index + 1]!);
   requested = realpathSync(requested);
-  const protectedPaths = [resolve(import.meta.dir, ".."), resolve(homedir(), ".local/share/devhub"), ...(process.env.DEVHUB_DIR ? [resolve(process.env.DEVHUB_DIR)] : [])].map((path) => existsSync(path) ? realpathSync(path) : path);
+  const protectedPaths = [CHECKOUT_DIR, resolve(homedir(), ".local/share/devhub"), ...(process.env.DEVHUB_DIR ? [resolve(process.env.DEVHUB_DIR)] : [])].map((path) => existsSync(path) ? realpathSync(path) : path);
   if (protectedPaths.some((base) => requested === base || requested.startsWith(base + sep))) throw new DevHubError("Infrastructure checkout is protected", "unsafe_git", 409);
   if (verb === "init" && argv.length !== offset + 1) throw new DevHubError("Git initialization requires an explicit approved working directory", "unsafe_git", 409);
   if (verb === "init") {
@@ -55,7 +56,7 @@ export async function gitRun(run: Executor, argv: string[], options: ExecOptions
       root = parent;
     }
     root = realpathSync(root);
-    const reserved = [resolve(import.meta.dir, ".."), resolve(homedir(), ".local/share/devhub"), ...(process.env.DEVHUB_DIR ? [resolve(process.env.DEVHUB_DIR)] : [])].map((path) => existsSync(path) ? realpathSync(path) : path);
+    const reserved = [CHECKOUT_DIR, resolve(homedir(), ".local/share/devhub"), ...(process.env.DEVHUB_DIR ? [resolve(process.env.DEVHUB_DIR)] : [])].map((path) => existsSync(path) ? realpathSync(path) : path);
     const forbidden = (path: string) => reserved.some((base) => path === base || path.startsWith(base + sep));
     if (forbidden(root)) throw new DevHubError("Infrastructure checkout is protected", "unsafe_git", 409);
     const dot = join(root, ".git");

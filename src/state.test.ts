@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { CHECKOUT_DIR } from "./paths";
 import { ensureStateDir } from "./state";
 
 const fixtures: string[] = [];
@@ -224,7 +225,7 @@ test("creates a private directory and secures existing database and credential f
 
 test("default infrastructure path is rejected without creating state in the checkout", () => {
   sandbox();
-  const candidate = resolve(import.meta.dir, "..", ".state-probe");
+  const candidate = join(CHECKOUT_DIR, ".state-probe");
   expect(() => ensureStateDir(candidate)).toThrow("protected DevHub path");
   expect(existsSync(candidate)).toBe(false);
 });

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { CHECKOUT_DIR } from "./paths";
 import { gitRun } from "./git";
 import { execCommand } from "./runtime/executor";
 import type { Executor } from "./contracts";
@@ -128,7 +129,7 @@ test("caller PATH and loader injection cannot override the hardened Git environm
 test("initialization rejects the infrastructure checkout before invoking Git", async () => {
   let calls = 0;
   const fake: Executor = async () => { calls++; return { code: 0, stdout: "", stderr: "" }; };
-  await expect(gitRun(fake, ["init"], { cwd: resolve(import.meta.dir, "..") })).rejects.toThrow("protected");
+  await expect(gitRun(fake, ["init"], { cwd: CHECKOUT_DIR })).rejects.toThrow("protected");
   expect(calls).toBe(0);
 });
 

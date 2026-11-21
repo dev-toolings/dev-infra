@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { CHECKOUT_DIR } from "../paths";
 import { parseDocument } from "yaml";
 import { assertSharedDataUntouched, managedEntry, type ComposeModel } from "./mounts";
 import { approvedOverride } from "../security/override";
@@ -116,7 +117,7 @@ export class Runtime implements RuntimePort {
     const root = this.assertAllowedPath(project.root, true);
     const cwd = this.assertAllowedPath(component.cwd, true);
     if (!within(canonical(cwd), canonical(root))) throw err("Component working directory must stay inside project root", "unsafe_path", 403);
-    const protectedPaths = [resolve(import.meta.dir, "../.."), this.stateDir, process.env.DEVHUB_DIR, join(resolve(process.env.HOME || homedir()), ".local/share/devhub")].filter((x): x is string => !!x).map((p) => resolve(p));
+    const protectedPaths = [CHECKOUT_DIR, this.stateDir, process.env.DEVHUB_DIR, join(resolve(process.env.HOME || homedir()), ".local/share/devhub")].filter((x): x is string => !!x).map((p) => resolve(p));
     for (const p of protectedPaths) if (within(canonical(cwd), canonical(p, false)) || within(canonical(p, false), canonical(cwd))) throw err("Runtime target overlaps protected DevHub data", "unsafe_path", 403);
     if (!SLUG.test(project.id) || !SLUG.test(component.id) || !component.name) throw err("Invalid component identity");
     return { root: canonical(root), cwd: canonical(cwd) };
