@@ -114,6 +114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `devhub versions` compares a runtime pin with the latest patch of its own line and reports a
   newer line apart (New line available), counts a missed Node.js security release as an
   advisory, and also follows uv, Composer and the FrankenPHP server.
+- The panel sidebar warns above the session menu when the last version report has something to
+  act on or to update, and links to Maintenance, Versions. The create form shows the exact patch
+  of each line and names a newer line DevHub does not offer yet.
+- The details of a version open in a dialog that says what to do: which file to change, to which
+  version, and how to check it.
 - The repository is a set of Bun workspaces: the manager moves from `src/` to `apps/devhub/`,
   and the types shared with the panel to `packages/contracts/`. Run `bun install` after
   pulling, and `devhub env timer-install` again if the feature timer is installed (its unit

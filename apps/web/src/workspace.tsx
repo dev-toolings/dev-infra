@@ -1,6 +1,6 @@
 import { t } from "./lib/i18n";
 import * as React from "react";
-import { getProjectStatus, listContainers, listProjectOperations, listProjects, removeProject } from "./lib/api";
+import { getProjectStatus, getVersions, listContainers, listProjectOperations, listProjects, removeProject } from "./lib/api";
 import { useAddProject } from "./lib/use-add-project";
 import { useLifecycle } from "./lib/use-lifecycle";
 import { useLifetime } from "./lib/use-lifetime";
@@ -21,6 +21,7 @@ import {
   ContainersView,
   CreateProjectView,
   EnvironmentsView,
+  VersionAlert,
   VersionsView,
   LogsView,
   ProjectBreadcrumb,
@@ -33,6 +34,7 @@ import {
 } from "./components/views";
 
 const STATUS_REFRESH_MS = 8000;
+const VERSIONS_REFRESH_MS = 60_000;
 const CONTAINERS_REFRESH_MS = 10_000;
 
 const viewCopy: Record<AppView, { title: string; description: string }> = {
@@ -60,6 +62,8 @@ export function Workspace({ onLogout }: WorkspaceProps) {
 
   const projects = useResource(listProjects, "projects", { refreshMs: STATUS_REFRESH_MS });
   const projectList = projects.data ?? [];
+  /** The saved report, read again now and then: a check run on the Versions page shows up here. */
+  const versions = useResource(getVersions, "sidebar-versions", { refreshMs: VERSIONS_REFRESH_MS });
   const creating = Boolean(route.create);
   const selected = projectList.find((project) => project.id === route.projectId) ?? projectList[0];
   const selectedId = selected?.id;
@@ -152,6 +156,7 @@ export function Workspace({ onLogout }: WorkspaceProps) {
       breadcrumb={detail ? <ProjectBreadcrumb project={detail} projects={projectList} onList={() => navigate({ view: "projects" })} onSelect={openProject} /> : undefined}
       toolbar={listing && projectList.length > 0 ? projectActions : undefined}
       onLogout={onLogout}
+      alert={<VersionAlert report={versions.data} onOpen={() => navigate({ view: "maintenance", tab: "versions" })} />}
     >
       {creating ? (
         <CreateProjectView
@@ -261,7 +266,7 @@ export function Workspace({ onLogout }: WorkspaceProps) {
               />
             </TabsContent>
             <TabsContent value="versions">
-              <VersionsView lifetime={lifetime} />
+              <VersionsView lifetime={lifetime} onChecked={(next) => versions.update(() => next)} />
             </TabsContent>
             <TabsContent value="remediation">
               <RemediationPanel

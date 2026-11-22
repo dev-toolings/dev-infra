@@ -1,6 +1,6 @@
 import * as React from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
-import type { VersionItem, VersionState } from "@devhub/contracts";
+import type { VersionItem, VersionReport, VersionState } from "@devhub/contracts";
 import { checkVersions, errorMessage, getVersions, isAbortError } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import type { Lifetime } from "../../lib/use-lifetime";
@@ -9,7 +9,7 @@ import { ErrorToast } from "../error-toast";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Skeleton } from "../ui/skeleton";
 import { EmptyState, ErrorState } from "../ui/state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
@@ -32,12 +32,40 @@ const STATES: { state: VersionState; label: string; variant: Variant }[] = [
 const rank = (state: VersionState) => STATES.findIndex((item) => item.state === state);
 const itemKey = (item: VersionItem) => `${item.kind}:${item.source}:${item.name}:${item.version}`;
 
+/** What to change, where, and how to check it. Each step names a real file or command of this checkout. */
+function nextSteps(item: VersionItem): string[] {
+  const where = item.source;
+  const fixed = item.vulns.map((vuln) => vuln.fixed).filter(Boolean).sort((a, b) => b!.localeCompare(a!, undefined, { numeric: true }))[0];
+  const contract = where === "compose.yml" ? [t("compose.yml is a shared service: tests/infra-contract.py compares it with a baseline, so update that baseline in the same change.")] : [];
+  const scaffolds = where === "data/versions.json" ? [t("Run bun run check:scaffolds, then ./bin/devhub versions to confirm the new state. An agent can do it with the update-scaffolds skill.")] : [];
+  const existing = where === "data/versions.json" ? [t("Projects already created keep their Dockerfile and lockfile: update each of them, then rebuild.")] : [];
+  switch (item.state) {
+    case "vulnerable":
+      return [t("Move {name} from {version} to {target} or later in {file}.", { name: item.name, version: item.version, target: fixed ?? item.latest ?? t("a fixed release"), file: where }), ...contract, ...scaffolds, ...existing];
+    case "eol":
+      return [t("Support ended: move {name} to a supported line ({target}) in {file}.", { name: item.name, target: item.newerLine ?? item.latest ?? t("the current one"), file: where }), ...contract, ...scaffolds, ...existing];
+    case "eol-soon":
+      return [t("Support ends on {date}: plan the move to {target} before then. Nothing breaks today.", { date: item.eol ? formatDay(item.eol) : "", target: item.newerLine ?? t("the next release line") }), ...scaffolds];
+    case "outdated":
+      return [t("Move {name} from {version} to {latest} in {file}.", { name: item.name, version: item.version, latest: item.latest ?? "", file: where }), ...contract, ...scaffolds, ...existing];
+    case "new-line":
+      return [t("{line} is out. Nothing to fix: the pinned version is current and supported.", { line: item.newerLine ?? "" }), t("To offer it, add the line to data/versions.json and apps/devhub/src/create/catalog.ts once the tools of the stack support it.")];
+    case "unknown":
+      return [t("A source did not answer, so this version is not known to be safe. Run the check again; if it keeps failing, read the errors below.")];
+    case "untracked":
+      return [t("No public lifecycle data exists for this image. Follow its releases yourself.")];
+    default:
+      return [t("Nothing to do.")];
+  }
+}
+
 function StateBadge({ state }: { state: VersionState }) {
   const shown = STATES[rank(state)]!;
   return <Badge variant={shown.variant}>{shown.label}</Badge>;
 }
 
-export function VersionsView({ lifetime }: { lifetime: Lifetime }) {
+/** `onChecked` hands a new report to the rest of the panel, such as the sidebar alert. */
+export function VersionsView({ lifetime, onChecked }: { lifetime: Lifetime; onChecked?: (report: VersionReport) => void }) {
   const report = useResource(getVersions, "versions");
   const [checking, setChecking] = React.useState(false);
   const [error, setError] = React.useState<string>();
@@ -54,6 +82,7 @@ export function VersionsView({ lifetime }: { lifetime: Lifetime }) {
     try {
       const next = await checkVersions(signal);
       report.update(() => next);
+      onChecked?.(next);
     } catch (caught) {
       if (!isAbortError(caught)) { setError(errorMessage(caught)); setFailures((count) => count + 1); }
     } finally {
@@ -131,15 +160,19 @@ export function VersionsView({ lifetime }: { lifetime: Lifetime }) {
         </>
       )}
 
-      <Sheet open={Boolean(open)} onOpenChange={(next) => { if (!next) setOpenKey(undefined); }}>
-        <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-lg">
+      <Dialog open={Boolean(open)} onOpenChange={(next) => { if (!next) setOpenKey(undefined); }}>
+        <DialogContent className="scrollbar-soft max-h-[85svh] overflow-y-auto sm:max-w-xl">
           {open ? (
             <>
-              <SheetHeader className="border-b">
-                <SheetTitle className="break-all pr-6">{open.name}</SheetTitle>
-                <SheetDescription className="font-mono">{open.source}</SheetDescription>
-              </SheetHeader>
-              <div className="space-y-5 p-4">
+              <DialogHeader>
+                <DialogTitle className="break-all pr-6">{open.name}</DialogTitle>
+                <DialogDescription className="font-mono">{open.source}</DialogDescription>
+              </DialogHeader>
+              <div className="space-y-5">
+                <section aria-labelledby="version-steps" className="space-y-2 rounded-lg border bg-muted/40 p-3">
+                  <h3 id="version-steps" className="text-sm font-semibold">{t("What to do")}</h3>
+                  <ol className="list-decimal space-y-1.5 pl-5 text-sm">{nextSteps(open).map((step) => <li key={step}>{step}</li>)}</ol>
+                </section>
                 <dl className="divide-y">
                   <DetailRow label={t("State")}><StateBadge state={open.state} /></DetailRow>
                   <DetailRow label={t("Version")} mono>{open.version}</DetailRow>
@@ -174,8 +207,8 @@ export function VersionsView({ lifetime }: { lifetime: Lifetime }) {
               </div>
             </>
           ) : null}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

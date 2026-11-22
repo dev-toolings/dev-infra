@@ -20,3 +20,4 @@ export type { RemediationPanelProps } from "./remediation-panel";
 export { ScansView } from "./scans-view";
 export { ProjectDetailSkeleton, ShellSkeleton } from "./skeletons";
 export type { ScansViewProps } from "./scans-view";
+export { VersionAlert } from "./version-alert";

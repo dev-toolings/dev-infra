@@ -132,9 +132,15 @@ function VersionTable({ options, values, report, onChange }: { options: StackOpt
   const radio = (option: StackOption, choice: StackChoice) => (
     <label key={choice.value} className="inline-flex items-center gap-1.5 font-mono text-xs">
       <input type="radio" name={`create-${option.id}`} className="size-3.5 appearance-none rounded-full border border-muted-foreground transition-[border-width] checked:border-4 checked:border-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" checked={values[option.id] === choice.value} onChange={() => onChange(option.id, choice.value)} />
-      {choice.label}
+      {choice.check?.version ?? choice.label}
     </label>
   );
+  /** A line released upstream that the catalog does not offer yet, such as a PHP version its tools cannot parse. */
+  const unoffered = options.flatMap((option) => {
+    const names = new Set(option.choices.map((choice) => choice.check?.name));
+    const line = report?.items.find((item) => names.has(item.name) && item.newerLine && !option.choices.some((choice) => choice.value === item.newerLine))?.newerLine;
+    return line ? [t("{name} {line} is out: DevHub does not offer it yet.", { name: translate(option.label), line })] : [];
+  });
   return (
     <div className="space-y-2">
       <div className="overflow-x-auto rounded-lg border">
@@ -152,8 +158,7 @@ function VersionTable({ options, values, report, onChange }: { options: StackOpt
           <TableBody>
             {options.map((option) => {
               const selected = option.choices.find((choice) => choice.value === values[option.id]);
-              // A runtime line ("8.5") names its pinned patch ("8.5.13") in the report; a package names its exact version.
-              const item = report?.items.find(({ name, version }) => name === selected?.check?.name && (version === selected.check.version || version.startsWith(`${selected.check.version}.`)));
+              const item = report?.items.find(({ name, version }) => name === selected?.check?.name && version === selected.check.version);
               return (
                 <TableRow key={option.id}>
                   <TableCell className="font-medium">{translate(option.label)}</TableCell>
@@ -168,6 +173,7 @@ function VersionTable({ options, values, report, onChange }: { options: StackOpt
           </TableBody>
         </Table>
       </div>
+      {unoffered.map((note) => <p key={note} className="text-xs text-muted-foreground">{note}</p>)}
       {!report ? <p className="text-xs text-muted-foreground">{t("Run a check under Maintenance, Versions to see support dates and CVEs here.")}</p> : null}
     </div>
   );

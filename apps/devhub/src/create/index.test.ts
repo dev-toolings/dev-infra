@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DevHubError, type CatalogPort, type CreateInput, type DiscoveryPort, type Executor, type ImportPlan, type ImportPort, type OperationsPort, type Project, type ProjectInput, type SharedServicesPort } from "@devhub/contracts";
 import { Creator, recipe } from "./index";
+import { STACKS } from "./catalog";
 import { nodeFiles } from "./node";
 import { phpFiles } from "./php";
 import { pythonFiles } from "./python";
@@ -219,6 +220,12 @@ test("every stack gets a Makefile that runs its checks where the project runs", 
   }
   const native = await creator.plan(input({ mode: "native" }));
   expect(native.contents.Makefile).not.toContain("docker");
+});
+
+test("each runtime line names the exact patch it pins, so the form finds it in the version report", () => {
+  const runtimes = STACKS.flatMap((stack) => stack.options).filter((option) => ["nodeVersion", "pythonVersion", "phpVersion"].includes(option.id));
+  expect(runtimes).toHaveLength(3);
+  for (const option of runtimes) for (const choice of option.choices) expect(choice.check?.version).toMatch(new RegExp(`^${choice.value.replace(".", "\\.")}(\\.\\d+)+$`));
 });
 
 test("a Python project runs on the exact patch of its line, with uv copied from its own image", async () => {

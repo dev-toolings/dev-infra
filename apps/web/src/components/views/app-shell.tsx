@@ -42,6 +42,8 @@ export interface AppShellProps {
   /** Replaces the title on a page that sits below a section. */
   breadcrumb?: ReactNode;
   toolbar?: ReactNode;
+  /** Shown above the session menu. */
+  alert?: ReactNode;
 }
 
 const navigation: { id: AppView; label: string; icon: typeof FolderKanban }[] = [
@@ -153,7 +155,7 @@ function SessionMenu({ onLogout }: { onLogout: () => void }) {
   );
 }
 
-export function AppShell({ activeView, onNavigate, onLogout, children, title, description, breadcrumb, toolbar }: AppShellProps) {
+export function AppShell({ activeView, onNavigate, onLogout, children, title, description, breadcrumb, toolbar, alert }: AppShellProps) {
   return (
     <SidebarProvider
       className="h-svh bg-muted"
@@ -208,6 +210,7 @@ export function AppShell({ activeView, onNavigate, onLogout, children, title, de
           </SidebarGroup>
         </SidebarContent>
         <SidebarFooter className="gap-2">
+          {alert}
           <SessionMenu onLogout={onLogout} />
         </SidebarFooter>
       </Sidebar>
