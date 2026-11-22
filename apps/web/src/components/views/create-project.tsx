@@ -7,7 +7,7 @@ import { createNewProject, errorMessage, getVersions, isAbortError, listRoots, l
 import type { Lifetime } from "../../lib/use-lifetime";
 import { useResource } from "../../lib/use-resource";
 import { translate } from "../../lib/i18n";
-import { CodeBlock, languageOf } from "../code-block";
+import { CodeBlock, CodeEditor, languageOf } from "../code-block";
 import { ErrorToast } from "../error-toast";
 import { FileTree } from "../file-tree";
 import { MarkdownView } from "../markdown-view";
@@ -23,7 +23,6 @@ import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
-import { Textarea } from "../ui/textarea";
 import { FolderPicker } from "./folder-picker";
 import { formatDay } from "./shared";
 import { CreateProjectSkeleton } from "./skeletons";
@@ -73,7 +72,7 @@ function FilesView({ plan, edits, editable, busy, selected, view, onSelect, onVi
           {content === undefined
             ? <p className="p-4 text-xs text-muted-foreground">{t("Select a file to see its content.")}</p>
             : shown === "edit"
-              ? <Textarea aria-label={selected} spellCheck={false} readOnly={busy} value={content} onChange={(event) => onEdit(selected!, event.target.value)} className="scrollbar-soft h-full min-h-80 resize-none rounded-none border-0 p-4 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0 md:px-5" />
+              ? <CodeEditor language={languageOf(selected!)} label={selected!} readOnly={busy} value={content} onChange={(text) => onEdit(selected!, text)} />
               : markdown && shown === "preview"
                 ? <MarkdownView>{content}</MarkdownView>
                 : <CodeBlock language={languageOf(selected!)}>{content || " "}</CodeBlock>}
@@ -567,7 +566,7 @@ export function CreateProjectView({ lifetime, onCancel, onCreated }: CreateProje
               <TabsContent value="dockerfile" className="grid min-h-0 flex-1 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:grid-rows-[minmax(0,1fr)]">
                 <div className="scrollbar-soft min-h-0 xl:overflow-auto">
                   {dockerfile !== undefined ? (
-                    <Textarea aria-label="Dockerfile" spellCheck={false} value={dockerfile} onChange={(event) => changed(setDockerfile)(event.target.value)} className="scrollbar-soft h-full min-h-80 resize-none rounded-none border-0 p-4 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0 md:px-5" />
+                    <CodeEditor language="docker" label="Dockerfile" value={dockerfile} onChange={changed(setDockerfile)} />
                   ) : <CodeBlock language="docker">{shownDocker.dockerfile}</CodeBlock>}
                 </div>
                 <section aria-label={t("Variables")} className="scrollbar-soft min-h-0 space-y-4 border-t p-4 md:border-t-0 md:border-l xl:overflow-auto">

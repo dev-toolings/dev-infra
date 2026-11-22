@@ -34,3 +34,23 @@ export function CodeBlock({ language, className = "scrollbar-soft h-full min-h-8
     </SyntaxHighlighter>
   );
 }
+
+/** A textarea with transparent text over the highlighted code: both share one grid cell, font and wrapping, so the caret sits on the colored text. */
+export function CodeEditor({ language, label, value, readOnly, onChange }: { language: string; label: string; value: string; readOnly?: boolean; onChange: (value: string) => void }) {
+  return (
+    <div className="grid min-h-80 *:col-start-1 *:row-start-1">
+      <div aria-hidden="true" className="pointer-events-none min-w-0">
+        {/* The trailing newline keeps a last empty line as tall as the one the textarea shows. */}
+        <CodeBlock language={language} className="p-4 md:px-5">{`${value}\n`}</CodeBlock>
+      </div>
+      <textarea
+        aria-label={label}
+        spellCheck={false}
+        readOnly={readOnly}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="min-w-0 resize-none overflow-hidden bg-transparent p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-transparent caret-foreground outline-none [overflow-wrap:anywhere] selection:bg-primary/25 md:px-5"
+      />
+    </div>
+  );
+}
