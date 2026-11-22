@@ -139,10 +139,10 @@ export interface MaintenancePort {
  listChanges(): Change[];
 }
 export interface VersionVuln { id: string; cve?: string; summary: string; severity?: string; fixed?: string }
-export type VersionState = "ok"|"outdated"|"eol-soon"|"eol"|"vulnerable"|"untracked"|"unknown";
+export type VersionState = "ok"|"outdated"|"new-line"|"eol-soon"|"eol"|"vulnerable"|"untracked"|"unknown";
 export interface VersionItem {
  kind: "package"|"image"; ecosystem?: string; name: string; version: string; source: string; state: VersionState;
- latest?: string; cycle?: string; lts: boolean; eol?: string; vulns: VersionVuln[]; errors: string[];
+ latest?: string; cycle?: string; newerLine?: string; lts: boolean; eol?: string; vulns: VersionVuln[]; errors: string[];
 }
 export interface VersionReport { checkedAt: string; items: VersionItem[] }
 /** Lifecycle and advisories of every version DevHub pins, from `tools/versionwatch`. */

@@ -338,12 +338,18 @@ devhub versions --json   # the full report
 
 | Source | Used for |
 |---|---|
-| endoflife.date | end of support and LTS, for runtimes, services, Symfony and Laravel |
+| endoflife.date | end of support, LTS and latest patch of each line, for runtimes, services, Symfony and Laravel |
 | OSV.dev | CVEs and advisories of npm, PyPI and Packagist packages |
-| npm, PyPI, Packagist | latest release of each package |
+| nodejs.org | Node.js security releases after the pinned patch |
+| npm, PyPI, Packagist, GitHub | latest release of each package, and of uv, Composer and FrankenPHP |
+
+A pin is compared with the latest patch of its own line: PHP 8.5.13 is up to date while 8.6
+exists, which shows apart as New line available. A missing Node.js security release counts
+as an advisory. For PHP and Python, a newer patch shows as Update available: their patches
+are mostly security fixes, but no source maps each fix to the versions it affects.
 
 Only package names and versions leave the machine. This checks what DevHub pins, not the
-dependencies of your projects, and advisories cover packages only: to find CVEs inside a
+dependencies of your projects, and advisories cover packages and Node.js only: to find CVEs inside a
 Docker image, use the image scans of the same page. A source that fails shows as Unknown,
 never as up to date. To move a version, edit `data/versions.json`.
 

@@ -23,12 +23,15 @@ type Sources struct {
 	NPM       string
 	PyPI      string
 	Packagist string
+	Node      string
+	GitHub    string
 }
 
 func publicSources() Sources {
 	return Sources{
 		Client: &http.Client{Timeout: 20 * time.Second}, Lifecycle: "https://endoflife.date", OSV: "https://api.osv.dev",
 		NPM: "https://registry.npmjs.org", PyPI: "https://pypi.org", Packagist: "https://repo.packagist.org",
+		Node: "https://nodejs.org", GitHub: "https://api.github.com",
 	}
 }
 
@@ -82,12 +85,13 @@ func matchCycle(cycles []Cycle, version string) (Cycle, bool) {
 	if found {
 		return best, true
 	}
+	// A floating tag follows the newest released line under it, whatever the order of the API.
 	for _, cycle := range cycles {
-		if strings.HasPrefix(cycle.name(), version+".") {
-			return cycle, true
+		if strings.HasPrefix(cycle.name(), version+".") && (cycle.Latest == "" || releasedLine.MatchString(cycle.Latest)) && (!found || compareVersions(parts(cycle.name()), parts(best.name())) > 0) {
+			best, found = cycle, true
 		}
 	}
-	return Cycle{}, false
+	return best, found
 }
 
 func (s Sources) cycles(ctx context.Context, product string) ([]Cycle, error) {
@@ -161,6 +165,12 @@ func (s Sources) latest(ctx context.Context, ecosystem, name, line string) (stri
 			}
 		}
 		return "", fmt.Errorf("no stable release of %s %s", name, line)
+	case "GitHub":
+		var out struct {
+			Tag string `json:"tag_name"`
+		}
+		err := s.request(ctx, http.MethodGet, s.GitHub+"/repos/"+name+"/releases/latest", nil, &out)
+		return strings.TrimPrefix(out.Tag, "v"), err
 	}
 	return "", fmt.Errorf("unknown ecosystem %s", ecosystem)
 }
@@ -227,4 +237,46 @@ func (s Sources) vulns(ctx context.Context, ecosystem, name, version string) ([]
 		vulns = append(vulns, vuln)
 	}
 	return vulns, failure
+}
+
+// releasedLine skips a line whose latest release is a prerelease. Some projects publish two numbers (18.1).
+var releasedLine = regexp.MustCompile(`^\d+(?:\.\d+)*$`)
+
+// newerLine gives the newest stable release line above the current one. The API order is not trusted.
+func newerLine(cycles []Cycle, current string) string {
+	best := current
+	for _, cycle := range cycles {
+		if releasedLine.MatchString(cycle.Latest) && compareVersions(parts(cycle.name()), parts(best)) > 0 {
+			best = cycle.name()
+		}
+	}
+	if best == current {
+		return ""
+	}
+	return best
+}
+
+// nodeSecurity lists the Node.js security releases of the same major after the pinned one: each fixes
+// advisories the pin still has. Only an exact pin can be compared.
+func (s Sources) nodeSecurity(ctx context.Context, version string) ([]Vuln, error) {
+	pin := parts(version)
+	if len(pin) != 3 {
+		return []Vuln{}, nil
+	}
+	var releases []struct {
+		Version  string `json:"version"`
+		Security bool   `json:"security"`
+	}
+	if err := s.request(ctx, http.MethodGet, s.Node+"/dist/index.json", nil, &releases); err != nil {
+		return nil, err
+	}
+	vulns := []Vuln{}
+	for _, release := range releases {
+		release.Version = strings.TrimPrefix(release.Version, "v")
+		got := parts(release.Version)
+		if release.Security && len(got) == 3 && got[0] == pin[0] && compareVersions(got, pin) > 0 {
+			vulns = append(vulns, Vuln{ID: "node-" + release.Version, Summary: "Node.js " + release.Version + " is a security release", Fixed: release.Version})
+		}
+	}
+	return vulns, nil
 }

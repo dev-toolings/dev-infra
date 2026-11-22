@@ -35,6 +35,10 @@ func TestSplitImage(t *testing.T) {
 
 func TestMatchCycle(t *testing.T) {
 	cycles := []Cycle{{Cycle: json.RawMessage(`"4.1"`)}, {Cycle: json.RawMessage(`"4.0"`)}, {Cycle: json.RawMessage(`16`)}}
+	floating := []Cycle{{Cycle: json.RawMessage(`"7.2"`), Latest: "7.2.9"}, {Cycle: json.RawMessage(`"7.5"`), Latest: "7.5.0-rc1"}, {Cycle: json.RawMessage(`"7.4"`), Latest: "7.4.12"}}
+	if cycle, ok := matchCycle(floating, "7"); !ok || cycle.name() != "7.4" {
+		t.Errorf("a floating tag follows the newest released line: got %s", cycle.name())
+	}
 	for version, want := range map[string]string{"4.0.3": "4.0", "4": "4.1", "16": "16"} {
 		if cycle, ok := matchCycle(cycles, version); !ok || cycle.name() != want {
 			t.Errorf("%s: got %s", version, cycle.name())
@@ -162,5 +166,78 @@ func TestAPackageOnAnLTSLineIsComparedWithinIt(t *testing.T) {
 	check(context.Background(), sources, &behind, now)
 	if behind.State != stateOutdated || behind.Latest != "7.4.20" {
 		t.Errorf("got %+v", behind)
+	}
+}
+
+func TestAnExactPinIsComparedWithinItsLineAndANewerLineIsReportedApart(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/php.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`[{"cycle":"8.4","eol":"2028-12-31","lts":false,"latest":"8.4.28"},{"cycle":"8.6","eol":"2030-12-31","lts":false,"latest":"8.6.0"},{"cycle":"8.7","eol":"2031-12-31","lts":false,"latest":"8.7.0RC1"},{"cycle":"8.5","eol":"2029-12-31","lts":false,"latest":"8.5.13"}]`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	sources := Sources{Client: server.Client(), Lifecycle: server.URL}
+	current := Item{Kind: "image", Name: "dunglas/frankenphp", Version: "8.5.13"}
+	check(context.Background(), sources, &current, now)
+	if current.State != stateNewLine || current.Latest != "8.5.13" || current.NewerLine != "8.6" {
+		t.Errorf("current patch: %+v", current)
+	}
+	if got := newerLine([]Cycle{{Cycle: json.RawMessage(`"18"`), Latest: "18.1"}, {Cycle: json.RawMessage(`"16"`), Latest: "16.16"}}, "16"); got != "18" {
+		t.Errorf("a line released with two numbers: got %q", got)
+	}
+	late := Item{Kind: "image", Name: "dunglas/frankenphp", Version: "8.4.27"}
+	check(context.Background(), sources, &late, now)
+	if late.State != stateOutdated || late.Latest != "8.4.28" {
+		t.Errorf("missing patch: %+v", late)
+	}
+}
+
+func TestANodePinBehindASecurityReleaseIsVulnerable(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/nodejs.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`[{"cycle":"26","eol":"2029-04-30","lts":false,"latest":"26.13.1"}]`))
+	})
+	mux.HandleFunc("/dist/index.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`[{"version":"v26.13.1","security":true},{"version":"v26.13.0","security":false},{"version":"v26.12.1","security":true},{"version":"v24.22.3","security":true}]`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	sources := Sources{Client: server.Client(), Lifecycle: server.URL, Node: server.URL}
+	item := Item{Kind: "image", Name: "node", Version: "26.12.1"}
+	check(context.Background(), sources, &item, now)
+	if item.State != stateVulnerable || len(item.Vulns) != 1 || item.Vulns[0].Fixed != "26.13.1" {
+		t.Errorf("got %+v", item)
+	}
+	current := Item{Kind: "image", Name: "node", Version: "26.13.1"}
+	check(context.Background(), sources, &current, now)
+	if current.State != stateOK || len(current.Vulns) != 0 {
+		t.Errorf("current: %+v", current)
+	}
+}
+
+func TestTheFrankenPHPServerIsAPinOfItsOwn(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "data"), 0o755)
+	os.WriteFile(filepath.Join(root, "data/versions.json"), []byte(`{"lines":{"php":{"8.5":"dunglas/frankenphp:1.13.0-php8.5.13-trixie","8.4":"dunglas/frankenphp:1.13.0-php8.4.28-trixie"}}}`), 0o644)
+	os.WriteFile(filepath.Join(root, "compose.yml"), []byte("services: {}\n"), 0o644)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/php/frankenphp/releases/latest", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"tag_name":"v1.14.0"}`)) })
+	mux.HandleFunc("/api/php.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`[{"cycle":"8.5","eol":"2029-12-31","lts":false,"latest":"8.5.13"},{"cycle":"8.4","eol":"2028-12-31","lts":false,"latest":"8.4.28"}]`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	report, err := run(context.Background(), root, Sources{Client: server.Client(), Lifecycle: server.URL, GitHub: server.URL}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers := []Item{}
+	for _, item := range report.Items {
+		if item.Name == "frankenphp" {
+			servers = append(servers, item)
+		}
+	}
+	if len(servers) != 1 || servers[0].Version != "1.13.0" || servers[0].Latest != "1.14.0" || servers[0].State != stateOutdated {
+		t.Errorf("got %+v", servers)
 	}
 }

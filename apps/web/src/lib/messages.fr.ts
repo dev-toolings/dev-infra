@@ -412,6 +412,8 @@ export const fr = {
   "Support ends within 6 months": "Le support se termine dans moins de 6 mois",
   "Up to date": "À jour",
   "Update available": "Mise à jour disponible",
+  "New line available": "Nouvelle branche disponible",
+  "Newer line": "Branche plus récente",
   "Use this folder": "Utiliser ce dossier",
   "Version": "Version",
   "Version check failed": "La vérification des versions a échoué",

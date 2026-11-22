@@ -21,6 +21,7 @@ type Item struct {
 	State     string   `json:"state"`
 	Latest    string   `json:"latest,omitempty"`
 	Cycle     string   `json:"cycle,omitempty"`
+	NewerLine string   `json:"newerLine,omitempty"` // a newer stable release line, a choice rather than a fix
 	LTS       bool     `json:"lts"`
 	EOL       string   `json:"eol,omitempty"`
 	Vulns     []Vuln   `json:"vulns"`
@@ -38,6 +39,11 @@ type Vuln struct {
 
 // lifecycleProducts maps a pinned name to its endoflife.date product, per kind: `redis` is a server as an
 // image and a client library as a package. Anything else has no public lifecycle.
+// imageReleases gives the release source of an image whose project has no lifecycle data.
+var imageReleases = map[string][2]string{
+	"ghcr.io/astral-sh/uv": {"PyPI", "uv"}, "composer": {"Packagist", "composer/composer"}, "frankenphp": {"GitHub", "php/frankenphp"},
+}
+
 var lifecycleProducts = map[string]map[string]string{
 	"image": {
 		"postgres": "postgresql", "mysql": "mysql", "redis": "redis", "rabbitmq": "rabbitmq", "node": "nodejs", "php": "php",
@@ -55,7 +61,8 @@ var (
 	envImage  = regexp.MustCompile(`^\$\{[A-Z0-9_]+:-(.+)\}$`)
 	// The version opens the tag: in `3.20-alpine3.19` the second number belongs to the base image.
 	// In `1.13-php8.5-trixie` it follows the server version: what ages is PHP.
-	tagVersion = regexp.MustCompile(`^(?:v|python|\d+(?:\.\d+)*-php)?(\d+(?:\.\d+)*)`)
+	frankenphpServer = regexp.MustCompile(`:(\d+(?:\.\d+)*)-php`)
+	tagVersion       = regexp.MustCompile(`^(?:v|python|\d+(?:\.\d+)*-php)?(\d+(?:\.\d+)*)`)
 )
 
 // splitImage turns `name:tag@sha256:...` into its name and the version its tag carries.
@@ -98,6 +105,10 @@ func loadInventory(root string) ([]Item, error) {
 	addImage := func(reference string) {
 		image, tag := splitImage(reference)
 		items = append(items, Item{Kind: "image", Name: image, Version: tag, Source: "data/versions.json"})
+		// The tag of a FrankenPHP image carries two versions: the server ages on its own, apart from PHP.
+		if server := frankenphpServer.FindStringSubmatch(reference); image == "dunglas/frankenphp" && server != nil {
+			items = append(items, Item{Kind: "image", Name: "frankenphp", Version: server[1], Source: "data/versions.json"})
+		}
 	}
 	addPackages("npm", pins.NPM)
 	addPackages("PyPI", pins.PyPI)

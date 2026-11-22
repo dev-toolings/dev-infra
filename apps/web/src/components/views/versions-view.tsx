@@ -24,6 +24,7 @@ const STATES: { state: VersionState; label: string; variant: Variant }[] = [
   { state: "vulnerable", label: t("Vulnerable"), variant: "down" },
   { state: "eol-soon", label: t("Ends soon"), variant: "degraded" },
   { state: "outdated", label: t("Update available"), variant: "degraded" },
+  { state: "new-line", label: t("New line available"), variant: "outline" },
   { state: "unknown", label: t("Unknown"), variant: "outline" },
   { state: "ok", label: t("Up to date"), variant: "up" },
   { state: "untracked", label: t("No lifecycle data"), variant: "outline" },
@@ -144,6 +145,7 @@ export function VersionsView({ lifetime }: { lifetime: Lifetime }) {
                   <DetailRow label={t("Version")} mono>{open.version}</DetailRow>
                   {open.latest ? <DetailRow label={t("Latest")} mono>{open.latest}</DetailRow> : null}
                   {open.cycle ? <DetailRow label={t("Release line")} mono>{open.cycle}{open.lts ? " LTS" : ""}</DetailRow> : null}
+                  {open.newerLine ? <DetailRow label={t("Newer line")} mono>{open.newerLine}</DetailRow> : null}
                   {open.eol ? <DetailRow label={t("End of support")}>{formatDay(open.eol)}</DetailRow> : null}
                 </dl>
                 {open.vulns.length > 0 ? (

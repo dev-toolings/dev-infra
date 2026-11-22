@@ -160,7 +160,7 @@ export async function runCli(argv: string[], services: AppServices, options: Cli
     if (command.command === "versions") {
       const report = await services.versions.check();
       const problems = report.items.filter((item) => item.state !== "ok" && item.state !== "untracked");
-      const lines = problems.map((item) => `${item.state.padEnd(10)} ${item.name} ${item.version}${item.latest ? ` (latest ${item.latest})` : ""}${item.eol ? ` eol ${item.eol}` : ""}${item.vulns.length ? ` ${item.vulns.length} advisories` : ""}`);
+      const lines = problems.map((item) => `${item.state.padEnd(10)} ${item.name} ${item.version}${item.latest ? ` (latest ${item.latest})` : ""}${item.newerLine ? ` newer line ${item.newerLine}` : ""}${item.eol ? ` eol ${item.eol}` : ""}${item.vulns.length ? ` ${item.vulns.length} advisories` : ""}`);
       write(report, command.json, [`${report.items.length} versions checked, ${problems.length} to look at`, ...lines].join("\n"));
       return report.items.some((item) => item.state === "eol" || item.state === "vulnerable" || item.state === "unknown") ? 1 : 0;
     }

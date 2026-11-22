@@ -16,6 +16,7 @@ import (
 const (
 	stateOK         = "ok"
 	stateOutdated   = "outdated"
+	stateNewLine    = "new-line"
 	stateEOLSoon    = "eol-soon"
 	stateEOL        = "eol"
 	stateVulnerable = "vulnerable"
@@ -68,7 +69,9 @@ func classify(item *Item, ended bool, now time.Time) {
 		item.State = stateEOLSoon
 	case behind(item.Version, item.Latest):
 		item.State = stateOutdated
-	case item.Kind == "image" && item.Cycle == "":
+	case item.NewerLine != "":
+		item.State = stateNewLine
+	case item.Kind == "image" && item.Cycle == "" && item.Latest == "":
 		item.State = stateUntracked
 	default:
 		item.State = stateOK
@@ -87,11 +90,26 @@ func check(ctx context.Context, sources Sources, item *Item, now time.Time) {
 			item.Cycle, item.LTS = cycle.name(), isLTS(cycle.LTS, now)
 			item.EOL, ended = eolDate(cycle.EOL, now)
 			if item.Kind == "image" {
-				item.Latest = cycles[0].Latest // The API lists the newest release line first.
+				// A pin is compared within its own line: a newer line is a choice, reported apart.
+				item.Latest, item.NewerLine = cycle.Latest, newerLine(cycles, cycle.name())
 			}
 		} else {
 			failed("lifecycle", fmt.Errorf("no release line for %s", item.Version))
 		}
+	}
+	if release, ok := imageReleases[item.Name]; ok && item.Kind == "image" {
+		latest, err := sources.latest(ctx, release[0], release[1], "")
+		if err != nil {
+			failed("registry", err)
+		}
+		item.Latest = latest
+	}
+	if item.Kind == "image" && item.Name == "node" {
+		vulns, err := sources.nodeSecurity(ctx, item.Version)
+		if err != nil {
+			failed("advisories", err)
+		}
+		item.Vulns = append(item.Vulns, vulns...)
 	}
 	if item.Kind == "package" {
 		// A package on a release line, such as an LTS, is compared within that line: the newer major is a choice.
