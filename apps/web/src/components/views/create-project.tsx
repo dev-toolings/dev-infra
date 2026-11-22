@@ -1,9 +1,9 @@
 import { t } from "../../lib/i18n";
 import * as React from "react";
-import { Box, Check, Code, Eye, FolderPlus, Laptop, Pencil, Play, X } from "lucide-react";
+import { Box, Check, Code, Eye, FolderPlus, Laptop, Pencil, Play, Trash2, X } from "lucide-react";
 import { ToggleGroup } from "radix-ui";
 import type { CreateDraft, CreateInput, CreateMode, CreatePlan, DockerCustom, Operation, PublicProject, StackChoice, StackDefinition, StackOption, VersionReport } from "@devhub/contracts";
-import { createNewProject, errorMessage, getVersions, isAbortError, listRoots, listStacks, previewCreation } from "../../lib/api";
+import { createNewProject, errorMessage, getVersions, isAbortError, listRoots, listStacks, previewCreation, removeRoot } from "../../lib/api";
 import type { Lifetime } from "../../lib/use-lifetime";
 import { useResource } from "../../lib/use-resource";
 import { translate } from "../../lib/i18n";
@@ -235,7 +235,7 @@ export function CreateProjectView({ lifetime, onCancel, onCreated }: CreateProje
   const [preview, setPreview] = React.useState<{ key: string; plan?: CreatePlan; error?: string }>();
   const [attempt, setAttempt] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState<string>();
+  const [error, setError] = React.useState<{ title: string; message: string }>();
   const [failures, setFailures] = React.useState(0);
 
   const stack: StackDefinition | undefined = stacks.data?.find((item) => item.id === stackId) ?? stacks.data?.[0];
@@ -309,13 +309,13 @@ export function CreateProjectView({ lifetime, onCancel, onCreated }: CreateProje
     changed(setInstructions)(text === undefined ? others : { ...others, [file]: text });
   }
 
-  async function task(work: (signal: AbortSignal) => Promise<void>) {
+  async function task(work: (signal: AbortSignal) => Promise<void>, title = t("Project could not be created")) {
     const signal = lifetime();
     if (!signal || busy) return;
     setBusy(true);
     setError(undefined);
     try { await work(signal); }
-    catch (caught) { if (!isAbortError(caught)) { setError(errorMessage(caught)); setFailures((count) => count + 1); } }
+    catch (caught) { if (!isAbortError(caught)) { setError({ title, message: errorMessage(caught) }); setFailures((count) => count + 1); } }
     finally { if (!signal.aborted) setBusy(false); }
   }
 
@@ -334,7 +334,7 @@ export function CreateProjectView({ lifetime, onCancel, onCreated }: CreateProje
 
   return (
     <div className="grid w-full min-w-0 flex-1 gap-4 xl:min-h-0 xl:grid-cols-[minmax(28rem,36rem)_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)]">
-      {error ? <ErrorToast key={failures} title={t("Project could not be created")} message={error} onDismiss={() => setError(undefined)} /> : null}
+      {error ? <ErrorToast key={failures} title={error.title} message={error.message} onDismiss={() => setError(undefined)} /> : null}
       <Card className="scrollbar-soft min-w-0 overflow-hidden xl:min-h-0 xl:overflow-y-auto">
         <nav aria-label={t("Creation steps")} className="border-b px-4 py-3 md:px-5">
           <ol className="flex flex-wrap items-center gap-x-1 gap-y-1">
@@ -435,12 +435,22 @@ export function CreateProjectView({ lifetime, onCancel, onCreated }: CreateProje
               {rootList.length > 0 ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="create-root">{t("Parent folder")}</Label>
-                  <Select value={root?.id} onValueChange={changed(setRootId)}>
-                    <SelectTrigger id="create-root"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {rootList.map((item) => <SelectItem key={item.id} value={item.id}>{item.path}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <div className="flex gap-2">
+                    <Select value={root?.id} onValueChange={changed(setRootId)}>
+                      <SelectTrigger id="create-root" className="min-w-0 flex-1"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {rootList.map((item) => <SelectItem key={item.id} value={item.id}>{item.path}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                    <Button type="button" variant="outline" size="icon" disabled={busy || !root} aria-label={t("Remove {path} from the list", { path: root?.path ?? "" })} title={t("Remove {path} from the list", { path: root?.path ?? "" })} onClick={() => root && void task(async (signal) => {
+                      await removeRoot(root.id, signal);
+                      roots.update((current = []) => current.filter((item) => item.id !== root.id));
+                      setRootId(undefined);
+                    }, t("Folder could not be removed"))}>
+                      <Trash2 aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t("Removing a folder from the list leaves its files in place.")}</p>
                 </div>
               ) : null}
               <Button type="button" variant={rootList.length > 0 ? "ghost" : "outline"} size="sm" className={rootList.length > 0 ? "-ml-2 text-muted-foreground" : undefined} onClick={() => setPickingRoot(true)}>

@@ -165,6 +165,7 @@ export const removeEnvironment = (environmentId: string, signal?: AbortSignal) =
 
 export const listRoots = (signal?: AbortSignal) => request<Root[]>("GET", "/roots", { signal });
 export const addRoot = (path: string, signal?: AbortSignal) => request<Root>("POST", "/roots", { body: { path }, signal });
+export const removeRoot = (rootId: string, signal?: AbortSignal) => request<{ removed: boolean }>("DELETE", `/roots/${id(rootId)}`, { signal });
 export const listDirectories = (path: string | undefined, signal?: AbortSignal) =>
   request<DirectoryListing>("GET", `/directories${path ? `?path=${id(path)}` : ""}`, { signal });
 export const getVersions = (signal?: AbortSignal) => request<VersionReport | null>("GET", "/versions", { signal });

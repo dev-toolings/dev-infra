@@ -24,6 +24,7 @@ function setup(now = () => Date.now()) {
   const services = {
     catalog: {
       listRoots: () => [{ id: "root", path: "/tmp/approved", label: "Approved" }],
+      removeRoot: (id: string) => { calls.push(["removeRoot", id]); },
       listDirectories: async (path?: string) => { if (path === "/missing") throw new DevHubError("This folder does not exist", "path_not_found", 404); return { path: path ?? "/home/you", parent: "/", places: ["/"], entries: [] }; },
       assertAllowedPath: (path: string) => { if (!path.startsWith("/tmp/approved")) throw new Error("path denied"); return path; },
       listProjects: () => [project], getProject: () => project, removeProject: () => {},
@@ -75,6 +76,15 @@ describe("local API authentication", () => {
     expect((await response.json()).data).toEqual({ removed: true });
   });
 
+  test("removes an approved parent folder", async () => {
+    const context = setup();
+    const { auth } = await paired(context);
+    const response = await context.request("/api/v1/roots/root", { method: "DELETE", headers: auth, body: "{}" });
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toEqual({ removed: true });
+    expect(context.calls).toContainEqual(["removeRoot", "root"]);
+  });
+
   test("refuses to unregister a project that still has features", async () => {
     const context = setup();
     const { auth } = await paired(context);
@@ -109,7 +119,7 @@ describe("local API authentication", () => {
   test("requires a session on read and mutation routes, then pairs once and revokes on logout", async () => {
     const context = setup();
     const protectedRoutes: Array<[string, string]> = [
-      ["/api/v1/session", "GET"], ["/api/v1/logout", "POST"], ["/api/v1/roots", "GET"], ["/api/v1/directories", "GET"], ["/api/v1/presets", "GET"],
+      ["/api/v1/session", "GET"], ["/api/v1/logout", "POST"], ["/api/v1/roots", "GET"], ["/api/v1/roots/root", "DELETE"],["/api/v1/directories", "GET"], ["/api/v1/presets", "GET"],
       ["/api/v1/discovery", "POST"], ["/api/v1/projects/preview", "POST"], ["/api/v1/projects", "GET"], ["/api/v1/projects", "POST"],
       ["/api/v1/projects/sample", "DELETE"], ["/api/v1/projects/sample/status", "GET"], ["/api/v1/projects/sample/operations", "GET"], ["/api/v1/projects/sample/operations", "POST"],
       ["/api/v1/projects/sample/logs", "GET"], ["/api/v1/operations/op1", "GET"], ["/api/v1/containers", "GET"], ["/api/v1/scans", "GET"],

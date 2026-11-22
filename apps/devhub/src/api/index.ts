@@ -290,6 +290,10 @@ export function createApp(services: AppServices, options: ApiOptions): Hono<ApiE
     const { id: rootId, path, label } = services.catalog.addRoot(body.path);
     return json({ id: rootId, path, label }, 201);
   });
+  app.delete(`${PREFIX}/roots/:id`, (c) => {
+    const rootId = c.req.param("id"); if (!id(rootId)) return fail("invalid_id", "Invalid folder ID.", 400);
+    services.catalog.removeRoot(rootId); return json({ removed: true });
+  });
   app.get(`${PREFIX}/directories`, async (c) => {
     const path = c.req.query("path");
     if (path !== undefined && !boundedString(path, 4096)) return fail("invalid_query", "Invalid folder path.", 400);
