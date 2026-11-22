@@ -76,7 +76,7 @@ export function FolderPicker({ open, roots, onOpenChange, onPicked }: FolderPick
 
         {error ? <Alert variant="destructive"><AlertDescription className="break-words">{error}</AlertDescription></Alert> : null}
 
-        <ul aria-label={t("Subfolders")} aria-busy={busy} className="h-64 min-w-0 overflow-y-auto rounded-lg border border-border p-1">
+        <ul aria-label={t("Subfolders")} aria-busy={busy} className="scrollbar-soft h-64 min-w-0 overflow-y-auto rounded-lg border border-border p-1">
           {listing?.parent ? (
             <li>
               <Button type="button" variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" disabled={busy} onClick={() => void go(listing.parent ?? undefined)}>
