@@ -84,6 +84,13 @@ export function formatDateTime(value?: string): string {
   }).format(date);
 }
 
+/** A calendar day such as `2029-12-31`, read in UTC so that it does not move a day with the time zone. */
+export function formatDay(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(date);
+}
+
 export function safeHttpUrl(value?: string): string | undefined {
   if (!value) return undefined;
   try {

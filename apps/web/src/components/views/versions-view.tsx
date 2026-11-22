@@ -14,7 +14,7 @@ import { Skeleton } from "../ui/skeleton";
 import { EmptyState, ErrorState } from "../ui/state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { DetailRow, matches, SearchField, StatTile } from "./inventory";
-import { formatDateTime } from "./shared";
+import { formatDateTime, formatDay } from "./shared";
 
 type Variant = "up" | "degraded" | "down" | "outline";
 
@@ -117,7 +117,7 @@ export function VersionsView({ lifetime }: { lifetime: Lifetime }) {
                       <TableCell className="font-mono text-xs">{item.version}</TableCell>
                       <TableCell className="hidden font-mono text-xs sm:table-cell">{item.latest}</TableCell>
                       <TableCell className="hidden text-xs md:table-cell">
-                        {item.eol}
+                        {item.eol ? formatDay(item.eol) : null}
                         {item.lts ? <Badge variant="outline" className="ml-1.5">LTS</Badge> : null}
                       </TableCell>
                       <TableCell><StateBadge state={item.state} /></TableCell>
@@ -144,7 +144,7 @@ export function VersionsView({ lifetime }: { lifetime: Lifetime }) {
                   <DetailRow label={t("Version")} mono>{open.version}</DetailRow>
                   {open.latest ? <DetailRow label={t("Latest")} mono>{open.latest}</DetailRow> : null}
                   {open.cycle ? <DetailRow label={t("Release line")} mono>{open.cycle}{open.lts ? " LTS" : ""}</DetailRow> : null}
-                  {open.eol ? <DetailRow label={t("End of support")}>{open.eol}</DetailRow> : null}
+                  {open.eol ? <DetailRow label={t("End of support")}>{formatDay(open.eol)}</DetailRow> : null}
                 </dl>
                 {open.vulns.length > 0 ? (
                   <section aria-labelledby="version-vulns" className="space-y-2">

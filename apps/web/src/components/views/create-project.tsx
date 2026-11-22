@@ -25,6 +25,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Textarea } from "../ui/textarea";
 import { FolderPicker } from "./folder-picker";
+import { formatDay } from "./shared";
 import { CreateProjectSkeleton } from "./skeletons";
 
 const MODES: { id: CreateMode; label: string; description: string; icon: typeof Box }[] = [
@@ -159,7 +160,7 @@ function VersionTable({ options, values, report, onChange }: { options: StackOpt
                   <TableCell>{option.choices.filter((choice) => choice.tag === "lts").map((choice) => radio(option, choice))}</TableCell>
                   <TableCell>{option.choices.filter((choice) => choice.tag === "latest").map((choice) => radio(option, choice))}</TableCell>
                   <TableCell><span className="flex gap-3">{option.choices.filter((choice) => !choice.tag).map((choice) => radio(option, choice))}</span></TableCell>
-                  <TableCell className="text-xs">{item?.state === "eol" ? <Badge variant="down">{t("End of life")}</Badge> : item?.eol}</TableCell>
+                  <TableCell className="text-xs">{item?.state === "eol" ? <Badge variant="down">{t("End of life")}</Badge> : item?.eol ? formatDay(item.eol) : null}</TableCell>
                   <TableCell className="text-right text-xs tabular-nums">{item?.vulns.length}</TableCell>
                 </TableRow>
               );
