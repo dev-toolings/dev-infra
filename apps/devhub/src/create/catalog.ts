@@ -28,8 +28,8 @@ export const STACKS: StackDefinition[] = [{
   options: [
     { id: "framework", label: "Framework", default: "fastapi", choices: [{ value: "fastapi", label: "FastAPI" }] },
     { id: "pythonVersion", label: "Python", kind: "version", docker: true, default: "3.14", choices: [
-      { value: "3.14", label: "3.14", tag: "latest", check: { name: "ghcr.io/astral-sh/uv", version: "3.14" } },
-      { value: "3.13", label: "3.13", check: { name: "ghcr.io/astral-sh/uv", version: "3.13" } },
+      { value: "3.14", label: "3.14", tag: "latest", check: { name: "python", version: "3.14" } },
+      { value: "3.13", label: "3.13", check: { name: "python", version: "3.13" } },
     ] },
     { id: "pattern", label: "Code structure", default: "modules", choices: [{ value: "modules", label: "Modules by domain" }, { value: "standard", label: "Standard routes" }] },
     { id: "orm", label: "Database layer", default: "none", choices: [{ value: "none", label: "SQL client only" }, { value: "sqlalchemy", label: "SQLAlchemy with Alembic", services: ["postgres"] }] },

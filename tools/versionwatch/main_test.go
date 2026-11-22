@@ -18,11 +18,13 @@ func TestSplitImage(t *testing.T) {
 		"postgres:16-alpine":                            {"postgres", "16"},
 		"rabbitmq:4-management-alpine":                  {"rabbitmq", "4"},
 		"ghcr.io/astral-sh/uv:python3.14-bookworm-slim": {"ghcr.io/astral-sh/uv", "3.14"},
+		"python:3.14.10-slim-bookworm":                  {"python", "3.14.10"},
 		"adminer:6.1.2@sha256:251295c1":                 {"adminer", "6.1.2"},
 		"getmeili/meilisearch:v1.48":                    {"getmeili/meilisearch", "1.48"},
 		"dunglas/frankenphp:1.13-php8.5-trixie":         {"dunglas/frankenphp", "8.5"},
-		"node:lts":                                      {"node", ""},
-		"nginx:alpine3.19":                              {"nginx", ""},
+		"dunglas/frankenphp:1.14.0-php8.5.13-trixie":    {"dunglas/frankenphp", "8.5.13"},
+		"node:lts":         {"node", ""},
+		"nginx:alpine3.19": {"nginx", ""},
 	}
 	for reference, want := range cases {
 		if name, version := splitImage(reference); name != want[0] || version != want[1] {

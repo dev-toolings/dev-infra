@@ -41,7 +41,7 @@ type Vuln struct {
 var lifecycleProducts = map[string]map[string]string{
 	"image": {
 		"postgres": "postgresql", "mysql": "mysql", "redis": "redis", "rabbitmq": "rabbitmq", "node": "nodejs", "php": "php",
-		"oven/bun": "bun", "ghcr.io/astral-sh/uv": "python", "dunglas/frankenphp": "php", "getmeili/meilisearch": "meilisearch",
+		"oven/bun": "bun", "python": "python", "dunglas/frankenphp": "php", "getmeili/meilisearch": "meilisearch",
 	},
 	"package": {
 		"symfony/framework-bundle": "symfony", "symfony/runtime": "symfony", "symfony/string": "symfony", "symfony/console": "symfony",

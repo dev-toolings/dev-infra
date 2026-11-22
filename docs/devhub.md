@@ -86,8 +86,8 @@ file DevHub manages: non-root user, no capabilities, ports on this machine only.
 
 The generated Dockerfile declares what can change as `ARG` at its top or above the line that
 uses it: image versions (`PHP_VERSION`, `NODE_VERSION`, `PYTHON_VERSION`, `BUN_VERSION`,
-`FRANKENPHP_VERSION`, `COMPOSER_VERSION`), `DEBIAN_RELEASE`, `SYSTEM_PACKAGES` and
-`PHP_EXTENSIONS`. An image DevHub cannot split stays whole in `BASE_IMAGE`. The Dockerfile tab
+`FRANKENPHP_VERSION`, `COMPOSER_VERSION`, `UV_VERSION`, each on the exact patch of the line
+chosen), `DEBIAN_RELEASE`, `SYSTEM_PACKAGES` and `PHP_EXTENSIONS`. An image DevHub cannot split stays whole in `BASE_IMAGE`. The Dockerfile tab
 edits them beside the file, along with the variables of the container and new ones. `HOST`,
 `PORT`, service addresses and secrets stay with DevHub. Add a secret, or a value with spaces,
 quotes, `#` or `$`, to `app.env` after creation.
@@ -98,7 +98,8 @@ Every project gets a `Makefile` grouped by section: `make help` lists the target
 runs the checks of the stack. In Docker its commands run in the `app` container, which has to be
 started; `DEVHUB` and `EXEC` can be overridden.
 
-The Dockerfile has three stages. `base` holds what never differs: runtime, system packages, PHP
+The Dockerfile has three stages, after the one that only supplies Composer (PHP) or uv
+(Python). `base` holds what never differs: runtime, system packages, PHP
 extensions. `dev` is what DevHub runs, with the project mounted. `prod` adds the code and the
 production dependencies, and runs as UID 1000: `docker build --target prod .` gives the image
 for preprod and prod, which differ only by their variables. It needs the lockfile that the first

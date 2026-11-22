@@ -24,10 +24,15 @@ const TOOLCHAINS = {
   bun: { ...NODE_LAYOUT, image: versions.images.bun, probe: fetchProbe("bun"), prod: ["COPY package.json bun.lock ./", "RUN bun install --frozen-lockfile --production"], run: "bun run", locked: "bun install --frozen-lockfile", unlocked: "bun install --no-save", fresh: "bun install" },
   npm: { ...NODE_LAYOUT, image: versions.lines.node["24"], probe: fetchProbe("node"), prod: ["COPY package.json package-lock.json ./", "RUN npm ci --omit=dev"], run: "npm run", locked: "npm ci", unlocked: "npm install --no-package-lock", fresh: "npm install" },
   uv: {
-    before: [], dev: [], built: [], manifest: "pyproject.toml", deps: ".venv", writable: [],
+    dev: [], built: [], manifest: "pyproject.toml", deps: ".venv", writable: [],
+    // The official Python image is tagged with its exact patch, which the uv images are not: uv comes from its own image.
+    before: [`ARG UV_VERSION=${versions.images.uv.split(":")[1]}`, "FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv"],
     prod: ["COPY pyproject.toml uv.lock ./", "RUN uv sync --frozen --no-dev --no-install-project"],
-    // The cache and the environment sit on different filesystems, where uv cannot hardlink.
-    setup: ["ENV UV_LINK_MODE=copy"],
+    setup: [
+      "COPY --from=uv /uv /uvx /bin/",
+      // The cache and the environment sit on different filesystems, where uv cannot hardlink.
+      "ENV UV_LINK_MODE=copy",
+    ],
     lock: "uv.lock",
     probe: (port: number) => ["python", "-c", `import urllib.error as e, urllib.request as r\ntry: r.urlopen('http://127.0.0.1:${port}/', timeout=2)\nexcept e.HTTPError: pass`],
   },
@@ -60,7 +65,7 @@ export type ProdStage = { env: Record<string, string>; setup: string[]; command:
 /** The images whose tag DevHub knows how to split. Any other stays whole in `BASE_IMAGE`. */
 const IMAGE_TEMPLATES = [
   "dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_VERSION}-${DEBIAN_RELEASE}",
-  "ghcr.io/astral-sh/uv:python${PYTHON_VERSION}-${DEBIAN_RELEASE}-slim",
+  "python:${PYTHON_VERSION}-slim-${DEBIAN_RELEASE}",
   "node:${NODE_VERSION}-${DEBIAN_RELEASE}-slim",
   "oven/bun:${BUN_VERSION}-slim",
 ];

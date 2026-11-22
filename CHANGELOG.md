@@ -107,6 +107,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`devhub serve`, `devhub pair`) and a connected React control panel.
 
 ### Changed
+- New Docker projects start on the exact patch of their runtime line: Node 24.22.3 and 26.13.1,
+  Python 3.14.10 and 3.13.18, PHP 8.5.13 and 8.4.28 on FrankenPHP 1.14.0, Bun 1.4.5. Python
+  projects use the official `python` image, tagged with its patch, and copy uv 0.13.9 from its
+  own image (the uv images carry no Python patch). Existing projects keep their Dockerfile.
 - The repository is a set of Bun workspaces: the manager moves from `src/` to `apps/devhub/`,
   and the types shared with the panel to `packages/contracts/`. Run `bun install` after
   pulling, and `devhub env timer-install` again if the feature timer is installed (its unit

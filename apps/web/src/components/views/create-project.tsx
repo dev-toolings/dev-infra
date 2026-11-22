@@ -152,7 +152,8 @@ function VersionTable({ options, values, report, onChange }: { options: StackOpt
           <TableBody>
             {options.map((option) => {
               const selected = option.choices.find((choice) => choice.value === values[option.id]);
-              const item = report?.items.find(({ name, version }) => name === selected?.check?.name && version === selected?.check?.version);
+              // A runtime line ("8.5") names its pinned patch ("8.5.13") in the report; a package names its exact version.
+              const item = report?.items.find(({ name, version }) => name === selected?.check?.name && (version === selected.check.version || version.startsWith(`${selected.check.version}.`)));
               return (
                 <TableRow key={option.id}>
                   <TableCell className="font-medium">{translate(option.label)}</TableCell>

@@ -221,13 +221,21 @@ test("every stack gets a Makefile that runs its checks where the project runs", 
   expect(native.contents.Makefile).not.toContain("docker");
 });
 
+test("a Python project runs on the exact patch of its line, with uv copied from its own image", async () => {
+  const { creator } = fixture();
+  const plan = await creator.plan(input({ stack: "python", options: { pythonVersion: "3.13" } }));
+  expect(plan.docker!.image).toBe("python:3.13.18-slim-bookworm");
+  expect(plan.docker!.dockerfile).toContain("ARG PYTHON_VERSION=3.13.18\nARG DEBIAN_RELEASE=bookworm\nARG UV_VERSION=0.13.9\nFROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv\n");
+  expect(plan.docker!.dockerfile).toContain("FROM python:${PYTHON_VERSION}-slim-${DEBIAN_RELEASE} AS base\nCOPY --from=uv /uv /uvx /bin/\n");
+});
+
 test("the chosen release lines reach the image and the dependencies, and only where they apply", async () => {
   const { root, creator } = fixture();
   const plan = await creator.plan(input({ stack: "php", options: { phpVersion: "8.4", symfonyVersion: "8.1" } }));
-  expect(plan.docker!.dockerfile).toContain("ARG PHP_VERSION=8.4\n");
+  expect(plan.docker!.dockerfile).toContain("ARG PHP_VERSION=8.4.28\n");
   expect(plan.docker!.dockerfile).toContain('ARG SYSTEM_PACKAGES=""\n');
   expect(plan.docker!.dockerfile).toContain("FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_VERSION}-${DEBIAN_RELEASE} AS base\n");
-  expect(plan.docker!.image).toBe("dunglas/frankenphp:1.13-php8.4-trixie");
+  expect(plan.docker!.image).toBe("dunglas/frankenphp:1.14.0-php8.4.28-trixie");
   await creator.apply(plan, false);
   expect(readFileSync(join(root, "shop/Dockerfile"), "utf8")).toBe(plan.docker!.dockerfile);
   expect(JSON.parse(readFileSync(join(root, "shop/composer.json"), "utf8")).require["symfony/runtime"]).toStartWith("8.1.");
