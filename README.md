@@ -94,7 +94,7 @@ duplication.
 
 | Service | Container | Port(s) | UI | Profile |
 |---|---|---|---|---|
-| PostgreSQL 16 | `infra-postgres` | `5432` | - | core |
+| PostgreSQL 17 | `infra-postgres` | `5432` | - | core |
 | MySQL 8 | `infra-mysql` | `3306` | - | core |
 | MariaDB 12 | `infra-mariadb` | `3307` | - | core |
 | Redis 7 | `infra-redis` | `6379` | - | core |
