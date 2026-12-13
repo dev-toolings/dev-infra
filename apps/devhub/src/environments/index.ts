@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { DevHubError, type CatalogPort, type Executor, type ExecResult } from "@devhub/contracts";
 import { gitRun, gitObjectId } from "../git";
 import { checkoutRoot, inspectCheckout } from "./checkout";
+import { MissionNative } from "./native";
 import { adoptedRecipe, adoptProject } from "./adopt";
 import { combineRevisions } from "./integration";
 import { codeRecipe, missionId, selectProfile } from "./profiles";
@@ -97,12 +98,14 @@ function gitPath(directory: string, resolveFrom: string, expected: string): void
 export class Environments {
   private readonly run: Executor;
   private readonly docker: FeatureDocker;
+  private readonly native: MissionNative;
   private readonly locks: string;
   private readonly models: string;
 
   constructor(private readonly options: { catalog: CatalogPort; run: Executor; stateDir: string; infraDir: string }) {
     this.run = hostExecutor(options.run);
     this.docker = new FeatureDocker(this.run, options.infraDir);
+    this.native = new MissionNative({ run: options.run, stateDir: options.stateDir });
     this.locks = join(options.stateDir, "feature-locks");
     this.models = join(options.stateDir, "feature-environments");
   }
@@ -510,6 +513,7 @@ export class Environments {
           desired: "running", observed: "creating", recipe, keyHash, requestHash, worktreeRoot: root, buildRequested: input.build === true,
           repos, copied: [], resources: emptyResources(), bootstrap: {}, checksPassed: false,
         };
+        await this.native.reserve(allocated, recipe, this.entries());
         this.save(allocated);
         return allocated;
       }, 25);
@@ -676,13 +680,17 @@ export class Environments {
       }
       if (first?.length) await this.up(entry, model);
     });
+    if (entry.recipe.native?.length) {
+      this.step(entry, "native-start");
+      await this.native.start(entry, entry.recipe);
+    }
     this.step(entry, "readiness");
     const deadline = Date.now() + (entry.recipe.readySeconds ?? 90) * 1000;
     do {
       entry.resources = await this.docker.inspect(entry);
       this.checkServices(entry);
-      entry.preview = await this.docker.endpoint(entry);
-      if (this.servicesReady(entry) && await this.docker.health(entry.recipe, entry.preview)) break;
+      entry.preview = await this.docker.endpoint(entry, entry.recipe);
+      if (this.servicesReady(entry) && await this.native.ready(entry, entry.recipe) && await this.docker.health(entry.recipe, entry.preview, entry)) break;
       if (Date.now() >= deadline) fail("Required services or preview routes did not pass their health checks", "health_failed");
       await Bun.sleep(500);
     } while (true);
@@ -706,7 +714,7 @@ export class Environments {
     });
   }
   private async syncDomain(entry: RecordEntry, preview?: Environment["preview"]): Promise<void> {
-    if (!entry.recipe.previewDomain) return;
+    if (!entry.recipe.previewDomain && !entry.recipe.routes.some((route) => route.host)) return;
     const url = await this.lock("caddy", () => this.docker.syncDomain(entry, entry.recipe, this.model(entry), preview), 20);
     if (preview) preview.domainUrl = url;
   }
@@ -729,8 +737,11 @@ export class Environments {
         : active ? "degraded" : "stopped";
       return attention;
     }
-    const preview = await this.docker.endpoint(entry);
-    if (preview && entry.preview?.port === preview.port) preview.domainUrl = entry.preview.domainUrl;
+    const preview = await this.docker.endpoint(entry, entry.recipe);
+    if (preview && entry.preview?.port === preview.port) {
+      preview.domainUrl = entry.preview.domainUrl;
+      preview.urls = entry.preview.urls;
+    }
     entry.preview = preview;
     const initialized = entry.recipe.steps.filter(({ phase }) => ["install", "migrate", "seed"].includes(phase)).every(({ id }) => entry.bootstrap[id] === "done");
     if (entry.operation?.state === "interrupted" || (entry.operation?.state === "failed" && ["create", "start"].includes(entry.operation.action))) {
@@ -738,7 +749,7 @@ export class Environments {
       return;
     }
     entry.observed = "degraded";
-    if (!entry.checksPassed || !initialized || !this.servicesReady(entry) || !await this.docker.health(entry.recipe, preview)) return;
+    if (!entry.checksPassed || !initialized || !this.servicesReady(entry) || !await this.native.ready(entry, entry.recipe) || !await this.docker.health(entry.recipe, preview, entry)) return;
     for (const step of entry.recipe.steps.filter(({ phase }) => phase === "check")) {
       try { await this.runStep(entry, step, false); }
       catch (error) { return inspectError(error); }
@@ -862,14 +873,19 @@ export class Environments {
       if (entry.desired === "stopped") entry.observed = "stopped";
       return;
     }
-    let proxyError: unknown;
+    let proxyError: unknown, nativeError: unknown;
     this.step(entry, "remove-preview-route");
     try { await this.syncDomain(entry); } catch (error) { proxyError = error; }
+    if (entry.recipe.native?.length) {
+      this.step(entry, "native-stop");
+      try { await this.native.stop(entry, entry.recipe); } catch (error) { nativeError = error; }
+    }
     this.step(entry, "docker-stop");
     await this.docker.stop(await this.docker.inspect(entry));
     entry.preview = undefined;
     entry.resources = await this.docker.inspect(entry);
     if (entry.desired === "stopped") entry.observed = "stopped";
+    if (nativeError) throw nativeError;
     if (proxyError) throw proxyError;
   }
   destroy(id: string, flags: DestroyOptions = {}): Promise<Environment> {
@@ -889,6 +905,7 @@ export class Environments {
     delete entry.stopRetry;
     await this.stopEntry(entry);
     if (entry.profile !== "code") {
+      await this.native.destroy(entry, entry.recipe);
       this.step(entry, "docker-remove");
       await this.docker.remove(entry.resources, flags.purgeData === true);
       entry.resources = await this.docker.inspect(entry);

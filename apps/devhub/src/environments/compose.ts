@@ -6,7 +6,7 @@ import { parse } from "yaml";
 import { DevHubError, type Executor } from "@devhub/contracts";
 import type { Environment, Recipe } from "@devhub/contracts";
 import { privateDataNetwork, renderPrivateData, verifyPrivateDataFiles, writeDataClientFile } from "./data-services";
-import { routeHostname, routeOrigin } from "./service-origins";
+import { routeHostname, routeOrigin, privateAddress } from "./service-origins";
 
 const CADDY_IMAGE = "caddy:2.11.9-alpine@sha256:0bbb055bda6793c999bde78b1b5ce3e89f829fb031af2cf50056ea1246559fee";
 const OWNER_LABEL = "com.devhub.feature";
@@ -185,10 +185,12 @@ function injectOrigins(model: Model, env: Environment, recipe: Recipe): void {
       if (target && native.has(target) && recipe.hostAccess?.includes(name)) {
         const port = env.nativePorts?.[target];
         if (!port || !Number.isInteger(port) || port < 1 || port > 65535) fail("A native callback origin has no assigned port");
+        const bind = env.nativeBinds?.[target];
+        if (!privateAddress(bind)) fail("A native callback origin needs a verified Docker bridge address");
         const extra = service.extra_hosts ?? {};
         const existing = extra["devhub.host.local"];
-        if (!object(extra) || (existing !== undefined && String(existing) !== "host-gateway")) fail(`Compose service ${name} conflicts with the generated native callback hostname`);
-        service.extra_hosts = { ...extra, "devhub.host.local": ["host-gateway"] };
+        if (!object(extra) || (existing !== undefined && String(existing) !== bind)) fail(`Compose service ${name} conflicts with the generated native callback hostname`);
+        service.extra_hosts = { ...extra, "devhub.host.local": [bind] };
         origins[key] = `http://devhub.host.local:${port}`;
       } else {
         origins[key] = routeOrigin(env, recipe, label);
@@ -221,8 +223,9 @@ function tighter(first: number | undefined, second: number | undefined, fallback
 
 function applyResourceLimits(model: Model, recipe: Recipe): void {
   const { cpus, memoryMiB, pids = DEFAULT_PIDS, budget } = recipe.resources;
-  let totalCpus = 0;
-  let totalMemory = 0;
+  const processes = recipe.native?.length ?? 0;
+  let totalCpus = processes * Math.min(cpus, 1);
+  let totalMemory = processes * memoryMiB * 1024 ** 2;
   for (const service of Object.values(model.services)) {
     const deploy = service.deploy ?? {};
     const resources = deploy.resources ?? {};
@@ -499,7 +502,7 @@ export async function renderCompose(run: Executor, recipe: Recipe, env: Environm
     const dependencies = object(service.depends_on) ? Object.keys(service.depends_on) : Array.isArray(service.depends_on) ? service.depends_on : [];
     if (dependencies.some((dependency: string) => !serviceNames.includes(dependency))) fail(`Compose service ${name} depends on a service that is not selected`);
   }
-  for (const step of recipe.steps) if (!serviceNames.includes(step.service) && !recipe.native?.some((native) => native.service === step.service)) fail(`Recipe step ${step.id} uses an unselected service`);
+  for (const step of recipe.steps) if (!serviceNames.includes(step.service)) fail(`Recipe step ${step.id} uses an unselected service`);
   const serviceImages: Record<string, string> = {};
   for (const [name, service] of Object.entries(model.services)) {
     service.labels = { ...(service.labels ?? {}), ...label };

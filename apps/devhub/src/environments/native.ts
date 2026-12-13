@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
-import { createServer, isIPv4, Socket } from "node:net";
+import { createServer, Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DevHubError, type Component, type Environment, type Executor, type NativeService, type Project, type Recipe } from "@devhub/contracts";
 import { Runtime } from "../runtime";
 import { hostExecutor } from "./docker";
 import { inside, recipeError } from "./recipe";
-import { routeOrigin } from "./service-origins";
+import { privateAddress, routeOrigin } from "./service-origins";
 
 const LOOPBACK = "127.0.0.1";
 const BIND_VARIABLE = "DEVHUB_NATIVE_BIND";
@@ -19,12 +19,6 @@ const ABSENT_UNIT = "LoadState=not-found";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 20);
 const validPort = (port: unknown): port is number => typeof port === "number" && Number.isInteger(port) && port > 1023 && port <= 65535;
 const interfaceAddresses = (name: string) => (networkInterfaces()[name] ?? []).filter(({ family }) => family === "IPv4").map(({ address }) => address);
-
-function privateAddress(ip: unknown): ip is string {
-  if (typeof ip !== "string" || !isIPv4(ip)) return false;
-  const [a, b = 0] = ip.split(".").map(Number);
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-}
 
 function canonicalDirectory(path: string): string {
   try {

@@ -1,5 +1,12 @@
+import { isIPv4 } from "node:net";
 import { DevHubError } from "@devhub/contracts";
 import type { Environment, Recipe } from "@devhub/contracts";
+
+export function privateAddress(ip: unknown): ip is string {
+  if (typeof ip !== "string" || !isIPv4(ip)) return false;
+  const [a, b = 0] = ip.split(".").map(Number);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
 
 /** The domain alias of a feature preview; the ID keeps features with the same name apart. */
 export const previewHost = (env: Pick<Environment, "id" | "slug">, domain: string) => `${env.slug}-${env.id.slice(3, 11)}.${domain}`;

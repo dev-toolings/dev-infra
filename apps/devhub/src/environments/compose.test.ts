@@ -295,12 +295,14 @@ test("native routes stay out of the gateway and opt-in container callbacks use t
   f.recipe.routes = [{ host: "web", path: "/", service: "web", port: 8080 }];
   f.recipe.origins = { api: { WEB_ORIGIN: "web" } };
   f.recipe.hostAccess = ["api"];
+  f.recipe.internet = ["api"];
   f.env.nativePorts = { web: 14405 };
+  f.env.nativeBinds = { web: "172.17.0.1" };
   const result = await renderCompose(f.run, f.recipe, f.env, f.output);
   const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
   expect(result.services).toEqual(["api"]);
   expect(model.services.api.environment.WEB_ORIGIN).toBe("http://devhub.host.local:14405");
-  expect(model.services.api.extra_hosts).toEqual({ "devhub.host.local": ["host-gateway"] });
+  expect(model.services.api.extra_hosts).toEqual({ "devhub.host.local": ["172.17.0.1"] });
 });
 
 test("dedicated networks are internal by default and only chosen services get a separate Internet network", async () => {

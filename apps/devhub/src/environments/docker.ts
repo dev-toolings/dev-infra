@@ -1,12 +1,11 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { isIPv4 } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DevHubError, type ExecOptions, type Executor, type ExecResult } from "@devhub/contracts";
 import { LOCAL_DOCKER_HOST } from "../runtime/executor";
 import type { Environment, EnvironmentResources, Preview, Recipe } from "@devhub/contracts";
 import { renderRoutedSite, renderSites } from "../proxy";
-import { featureProxyPort, previewHost, routeHostname, routeOrigin } from "./service-origins";
+import { featureProxyPort, previewHost, privateAddress, routeHostname, routeOrigin } from "./service-origins";
 
 export { featureProxyPort, previewHost } from "./service-origins";
 
@@ -31,13 +30,12 @@ const lines = (value: string) => value.split(/\r?\n/).filter(Boolean);
 export const emptyResources = (): EnvironmentResources => ({ containers: [], volumes: [], networks: [], images: [] });
 
 const loopback = "127.0.0.1" as const;
-const privateSubnet = /^(?:10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|192\.168\.)/;
 const nativeServices = (recipe?: Recipe) => new Set(recipe?.native?.map(({ service }) => service));
 
 function nativeEndpoint(env: Environment, service: string): { host: string; port: number } {
   const host = env.nativeBinds?.[service] ?? loopback;
   const port = env.nativePorts?.[service];
-  if (!isIPv4(host) || (host !== loopback && !privateSubnet.test(host)) || port === undefined || !Number.isInteger(port) || port < 1 || port > 65535) {
+  if ((host !== loopback && !privateAddress(host)) || port === undefined || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new DevHubError(`Native service ${service} has no verified preview address`, "preview_port", 409);
   }
   return { host, port };
