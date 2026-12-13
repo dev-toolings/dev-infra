@@ -59,6 +59,9 @@ export function classifyManifests(packageJson?: unknown, composerJson?: unknown)
   if (packageManifest && hasAnyDependency(packageManifest, ["dependencies", "devDependencies"], "vite")) {
     labels.push("vite");
   }
+  if (packageManifest && hasAnyDependency(packageManifest, ["dependencies", "devDependencies"], "next")) {
+    labels.push("nextjs");
+  }
 
   return labels;
 }
