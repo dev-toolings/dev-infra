@@ -78,6 +78,30 @@ describe("runCli", () => {
     expect(JSON.parse(output)).toMatchObject({ version: 1, error: { code: "unsupported" } });
   });
 
+  it("refuses new mission features on older hosts instead of falling back to full application creation", async () => {
+    capture();
+    const { services } = fixture();
+    for (const args of [["attach", "--here", "--mission", "T-1"], ["create", "shop", "checkout", "--profile", "code"],
+      ["adopt", "shop"], ["test", "--here"], ["resume", "ef-demo"], ["plan", "demo", "checkout"]]) {
+      output = "";
+      expect(await runCli(["env", ...args, "--json"], services, options)).toBe(1);
+      expect(JSON.parse(output)).toMatchObject({ version: 1, error: { code: "unsupported" } });
+    }
+  });
+
+  it("resolves the current directory and passes declared local checkout ownership to the host", async () => {
+    capture();
+    const { services } = fixture();
+    let received: unknown;
+    Object.assign(services.environments!, {
+      identify: async (path: string) => path === process.cwd() ? "shop" : "wrong",
+      plan: async () => { throw new Error("plan not requested"); },
+      create: async (input: unknown) => { received = input; return { observed: "ready" }; },
+    });
+    expect(await runCli(["env", "attach", "--here", "--mission", "T-1", "--json"], services, options)).toBe(0);
+    expect(received).toEqual({ project: "shop", feature: "T-1", mission: "T-1", profile: "code", build: false, worktrees: { "*": process.cwd() } });
+  });
+
   it("handles root add, list, and remove", async () => {
     capture(); const { services } = fixture();
     expect(await runCli(["root", "add", "/tmp/work", "--label", "work"], services, options)).toBe(0);

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { DevHubError, type CatalogPort, type Executor, type ExecResult } from "@devhub/contracts";
 import { gitRun, gitObjectId } from "../git";
 import { checkoutRoot, inspectCheckout } from "./checkout";
+import { adoptedRecipe, adoptProject } from "./adopt";
 import { combineRevisions } from "./integration";
 import { codeRecipe, missionId, selectProfile } from "./profiles";
 import { privateDataSecrets, removePrivateData } from "./data-services";
@@ -160,7 +161,13 @@ export class Environments {
     return { id, applied: apply, path, repositories, services, routes: recipe.routes, isolation: recipe.isolation,
       steps: recipe.steps.map(({ id, phase, service }) => ({ id, phase, service })) };
   }
-  /** A recipe file wins; otherwise a project DevHub runs in Docker gets a recipe derived from it. */
+  async adopt(project: string, options: { apply: boolean; corrections?: string }) {
+    if (recipeId.test(project) && existsSync(join(this.recipeDirectory, project + ".json"))) {
+      fail("A file recipe already takes precedence over this project", "recipe_conflict");
+    }
+    return adoptProject(this.options, project, options);
+  }
+  /** An explicit file wins, followed by reviewed adoption and finally managed project defaults. */
   private recipe(name: string, codeOnly = false): Recipe {
     // A project ID can take forms a recipe ID cannot (my_app): only a valid recipe ID is looked up as a file.
     try { if (recipeId.test(name)) return readRecipe(this.recipeDirectory, name); } catch (error) {
@@ -168,6 +175,8 @@ export class Environments {
     }
     const project = this.options.catalog.listProjects().find((item) => item.id === name);
     if (!project) fail(`No recipe or DevHub project named ${name}`, "recipe_not_found", 404);
+    const adopted = adoptedRecipe(this.options.catalog, name);
+    if (adopted) return adopted;
     return codeOnly ? codeRecipe({ app: { path: project.root, ref: "HEAD" } }) : projectRecipe(project, this.options.stateDir);
   }
 
