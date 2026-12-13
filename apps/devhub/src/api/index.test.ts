@@ -43,6 +43,7 @@ function setup(now = () => Date.now()) {
     },
     create: { plan: async (input: object, draft?: boolean) => ({ ...input, draft }) },
     environments: {
+      plan: async () => { throw new Error("No preview requested"); },
       list: () => [{ id: environmentId, observed: "ready" }, ...variants], recipes: () => [{ id: "checkout" }],
       create: async (input: unknown) => { envCalls.push(["create", input]); return { id: environmentId, observed: "error", operation: { state: "failed", step: "test", error: { code: "step_failed", message: "test failed" } } }; },
       status: async (id: string) => { envCalls.push(["status", id]); return { id, observed: "ready" }; },
@@ -92,6 +93,20 @@ describe("local API authentication", () => {
     const response = await context.request("/api/v1/projects/sample", { method: "DELETE", headers: auth, body: "{}" });
     expect(response.status).toBe(409);
     expect((await response.json()).error.message).toContain("Destroy the features of sample first");
+  });
+
+  test("the panel can assign a scoped profile and branch but cannot approve native execution or local paths", async () => {
+    const context = setup();
+    const { auth } = await paired(context);
+    const create = (extra: object) => context.request("/api/v1/environments", { method: "POST", headers: auth,
+      body: JSON.stringify({ project: "sample", feature: "login", ...extra }) });
+    const data = { mission: "T-1", profile: "code", newBranch: "fix/login" };
+    expect((await create(data)).status).toBe(201);
+    expect(context.envCalls).toContainEqual(["create", { project: "sample", feature: "login", ...data, build: false }]);
+    for (const invalid of [{ mission: "bad space" }, { profile: "other" }, { newBranch: {} }, { allowNative: true }, { worktrees: { app: "/outside" } }]) {
+      expect((await create(invalid)).status).toBe(400);
+    }
+    expect(context.envCalls).toHaveLength(1);
   });
 
   test("creates and reads feature environments through versioned authenticated responses", async () => {

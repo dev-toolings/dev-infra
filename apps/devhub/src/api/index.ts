@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { ensureStateDir } from "../state";
+import { missionId } from "../environments/profiles";
 import { publicChange, publicProject, publicSetupPlan } from "../public";
 import { resolveSelection } from "../operations/graph";
 import { logEvent, redactLogLine, redactText } from "../operations/logger";
@@ -327,14 +328,20 @@ export function createApp(services: AppServices, options: ApiOptions): Hono<ApiE
   app.post(`${PREFIX}/environments`, async (c) => {
     const env = environmentService();
     if (!env) return fail("environments_unavailable", "Feature environments are unavailable.", 503);
-    const body = await envBody(c, ["project", "feature", "refs", "branches", "idempotencyKey", "build"]);
+    const body = await envBody(c, ["project", "feature", "refs", "branches", "idempotencyKey", "build", "mission", "profile", "newBranch"]);
     if (body instanceof Response) return body;
     const key = c.req.header("idempotency-key") ?? body.idempotencyKey;
     if (!id(body.project) || !boundedString(body.feature, 128) || !envMap(body.refs) || !envMap(body.branches)
+      || (body.mission !== undefined && (!boundedString(body.mission, 96) || !missionId.test(body.mission)))
+      || (body.profile !== undefined && body.profile !== "code" && body.profile !== "tests" && body.profile !== "application")
+      || (body.newBranch !== undefined && !boundedString(body.newBranch, 201))
       || (body.idempotencyKey !== undefined && !boundedString(body.idempotencyKey, 128)) || (body.build !== undefined && typeof body.build !== "boolean")
       || (key !== undefined && (!boundedString(key, 128) || !/^[A-Za-z0-9._:-]+$/.test(key)))) return fail("invalid_body", "Invalid feature environment request.", 400);
     if (body.idempotencyKey !== undefined && c.req.header("idempotency-key") && body.idempotencyKey !== c.req.header("idempotency-key")) return fail("invalid_idempotency_key", "Conflicting idempotency keys.", 400);
-    const result = await env.create({ project: body.project, feature: body.feature, ...(body.refs ? { refs: body.refs as Record<string, string> } : {}), ...(body.branches ? { branches: body.branches as Record<string, string> } : {}), ...(key ? { idempotencyKey: key } : {}), build: body.build === true });
+    if (!env.plan && (body.mission || body.newBranch || body.profile)) return fail("unsupported", "Update the DevHub host for mission support.", 409);
+    const result = await env.create({ project: body.project, feature: body.feature,
+      ...(body.mission ? { mission: body.mission } : {}), ...(body.profile ? { profile: body.profile } : {}),
+      ...(body.newBranch ? { newBranch: body.newBranch } : {}), ...(body.refs ? { refs: body.refs as Record<string, string> } : {}), ...(body.branches ? { branches: body.branches as Record<string, string> } : {}), ...(key ? { idempotencyKey: key } : {}), build: body.build === true });
     return environmentJson(result, 201);
   });
   app.get(`${PREFIX}/environments/recipes`, () => {
@@ -438,7 +445,7 @@ export function createApp(services: AppServices, options: ApiOptions): Hono<ApiE
     if (!exactKeys(body, ["path", "depth"]) || !boundedString(body.path, 4096) || (body.depth !== undefined && (!Number.isInteger(body.depth) || Number(body.depth) < 0 || Number(body.depth) > 8))) return fail("invalid_body", "Invalid discovery request.", 400);
     services.catalog.assertAllowedPath(body.path);
     const detections = await services.discovery.scan(body.path, body.depth as number | undefined);
-    return json(detections.map((detection) => ({ path: detection.path, name: detection.name, git: detection.git, stacks: detection.stacks, composeFiles: detection.composeFiles, makeTargets: detection.makeTargets, components: detection.components.map((component) => ({ id: component.id, name: component.name, kind: component.kind, cwd: component.cwd, compose: component.compose, dependsOn: component.dependsOn, url: component.url, health: component.health, limits: component.limits })), warnings: detection.warnings })));
+    return json(detections.map((detection) => ({ path: detection.path, name: detection.name, git: detection.git, stacks: detection.stacks, composeFiles: detection.composeFiles, makeTargets: detection.makeTargets, evidence: detection.evidence, portLinks: detection.portLinks, components: detection.components.map((component) => ({ id: component.id, name: component.name, kind: component.kind, cwd: component.cwd, compose: component.compose, dependsOn: component.dependsOn, url: component.url, health: component.health, limits: component.limits })), warnings: detection.warnings })));
   });
   app.post(`${PREFIX}/projects/preview`, async (c) => {
     const body = await parseBody(c); if (body instanceof Response) return body;
