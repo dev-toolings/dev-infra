@@ -113,6 +113,82 @@ test("monorepo preview groups a Compose PHP backend and native Vite frontend", a
   expect(plan.project.components.map((component) => [component.kind, component.cwd])).toEqual([["compose", backend], ["native", frontend]]);
 });
 
+test.each([
+  { workspaces: ["apps/*/*"], toolchain: "Bun" },
+  { workspaces: { packages: ["apps/*/*"] }, toolchain: "npm" },
+])("walks declared $toolchain workspaces and recognizes Next.js", async ({ workspaces }) => {
+  const root = fixture(), app = join(root, "apps", "product", "next");
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces }));
+  writeFileSync(join(app, "package.json"), JSON.stringify({ dependencies: { next: "16.2.0" }, scripts: { dev: "next dev" } }));
+  const catalog = new MemoryCatalog(); catalog.addRoot(root);
+  const discovery = new Discovery({ catalog, run: async (argv) => {
+    if (argv[1] === "context") return response(JSON.stringify([{ Endpoints: { docker: { Host: "unix:///var/run/docker.sock" } } }]));
+    expect(argv[1]).toBe("ps");
+    return response();
+  } });
+  const detected = await discovery.inspect(root);
+  expect(detected.stacks).toContain("nextjs");
+  expect(detected.evidence).toContain("apps/product/next from package.json workspaces");
+  expect(detected.components).toContainEqual(expect.objectContaining({ cwd: app, argv: ["bun", "run", "dev", "--", "--port", "${PORT}"] }));
+});
+
+test("finds Makefile Compose inputs and bounded aliases without exposing private env values", async () => {
+  const root = fixture(), config = join(root, "docker", "local");
+  mkdirSync(config, { recursive: true });
+  writeFileSync(join(root, "Makefile"), "up:\n\tdocker compose \\\n\t  -f docker/local/workspace.yml --file=docker/local/override.yml up\n");
+  const file = join(config, "workspace.yml");
+  writeFileSync(file, 'x-app: &app\n  image: example/app:1\n  ports: ["127.0.0.1:8082:8080"]\nservices:\n  web:\n    <<: *app\n');
+  writeFileSync(join(config, "override.yml"), "services:\n  web:\n    restart: unless-stopped\n");
+  writeFileSync(join(root, ".env"), "DATABASE_URL=postgres://fixture:discovery-private@db:5432/dev\n");
+  const catalog = new MemoryCatalog(); catalog.addRoot(root);
+  const discovery = new Discovery({ catalog, run: async (argv) => {
+    if (argv[1] === "context") return response(JSON.stringify([{ Endpoints: { docker: { Host: "unix:///var/run/docker.sock" } } }]));
+    if (argv[1] === "ps") return response();
+    expect(argv[0]).toBe("ss");
+    return response("LISTEN 0 128 127.0.0.1:8082 0.0.0.0:*");
+  } });
+  const detected = await discovery.inspect(root);
+  expect(detected.composeFiles).toEqual(["docker/local/workspace.yml", "docker/local/override.yml"]);
+  expect(detected.evidence).toContain("docker/local/workspace.yml from Makefile");
+  expect(detected.portLinks).toEqual([{
+    service: "web", target: 8080, published: 8082, status: "needs_confirmation",
+    evidence: ["Compose port declaration", "Local TCP listener"],
+  }]);
+  expect(JSON.stringify(detected)).not.toContain("discovery-private");
+  writeFileSync(file, " ".repeat(1024 * 1024 + 1));
+  await expect(discovery.inspect(root)).rejects.toThrow("bounded regular file");
+});
+
+test("uses Compose labels for nonstandard files and marks runtime port contradictions", async () => {
+  const root = fixture(), nested = join(root, "docker", "local", "compose-custom.yml");
+  mkdirSync(join(root, "docker", "local"), { recursive: true });
+  writeFileSync(nested, 'services:\n  web:\n    image: example/web:1\n    ports: ["8082:8080", "9000:9000"]\n');
+  const catalog = new MemoryCatalog(); catalog.addRoot(root);
+  const discovery = new Discovery({ catalog, run: async (argv) => {
+    if (argv[1] === "context") return response(JSON.stringify([{ Endpoints: { docker: { Host: "unix:///var/run/docker.sock" } } }]));
+    if (argv[1] === "ps") return response(JSON.stringify({ ID: "abcdef012345" }));
+    if (argv[1] === "inspect") {
+      return response(JSON.stringify([{
+        Config: { Env: ["API_KEY=container-private-fixture-value"], Labels: {
+          "com.docker.compose.project.working_dir": root, "com.docker.compose.project.config_files": nested,
+          "com.docker.compose.project": "existing", "com.docker.compose.service": "web",
+        } },
+        State: { Running: true }, NetworkSettings: { Ports: { "8080/tcp": [{ HostPort: "8382" }], "9000/tcp": [{ HostPort: "9000" }] } },
+      }]));
+    }
+    return response("LISTEN 0 128 127.0.0.1:8382 0.0.0.0:*\nLISTEN 0 128 127.0.0.1:9000 0.0.0.0:*");
+  } });
+  const detected = await discovery.inspect(root);
+  expect(detected.composeFiles).toEqual(["docker/local/compose-custom.yml"]);
+  expect(detected.components[0]?.compose?.projectName).toBe("existing");
+  expect(detected.portLinks.find((link) => link.published === 8382)).toMatchObject({ status: "needs_confirmation", evidence: [
+    "Docker container TCP binding", "Local TCP listener", "Compose and runtime port evidence needs confirmation",
+  ] });
+  expect(detected.portLinks.find((link) => link.published === 9000)?.status).toBe("confirmed");
+  expect(JSON.stringify(detected)).not.toContain("container-private-fixture-value");
+});
+
 test("existing target collisions and stale manifests are refused", async () => {
   const root = fixture(); const path = viteFixture(root); const catalog = new MemoryCatalog(); catalog.addRoot(root);
   const discovery = new Discovery({ catalog, run: async () => response("") });

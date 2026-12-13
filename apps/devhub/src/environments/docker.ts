@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { DevHubError, type ExecOptions, type Executor, type ExecResult } from "@devhub/contracts";
 import { LOCAL_DOCKER_HOST } from "../runtime/executor";
 import type { Environment, EnvironmentResources, Preview, Recipe } from "@devhub/contracts";
+import { renderRoutedSite, renderSites } from "../proxy";
+import { featureProxyPort, previewHost, privateAddress, routeHostname, routeOrigin } from "./service-origins";
+
+export { featureProxyPort, previewHost } from "./service-origins";
 
 export const featureLabel = "com.devhub.feature";
 export const gateway = "devhub-preview";
@@ -23,15 +27,19 @@ export function allowsVerifiedFeatureRemoval(kind: "network" | "volume", targets
 }
 
 const lines = (value: string) => value.split(/\r?\n/).filter(Boolean);
-/** The domain alias of a feature preview; the ID part keeps two features with the same name apart. */
-export const previewHost = (env: Pick<Environment, "id" | "slug">, domain: string) => `${env.slug}-${env.id.slice(3, 11)}.${domain}`;
-/** The HTTP port of the DevHub proxy that serves feature domain aliases. */
-export function featureProxyPort(): number {
-  const port = Number(process.env.DEVHUB_FEATURE_PROXY_PORT ?? 80);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new DevHubError("Invalid feature proxy port", "proxy_unavailable", 409);
-  return port;
-}
 export const emptyResources = (): EnvironmentResources => ({ containers: [], volumes: [], networks: [], images: [] });
+
+const loopback = "127.0.0.1" as const;
+const nativeServices = (recipe?: Recipe) => new Set(recipe?.native?.map(({ service }) => service));
+
+function nativeEndpoint(env: Environment, service: string): { host: string; port: number } {
+  const host = env.nativeBinds?.[service] ?? loopback;
+  const port = env.nativePorts?.[service];
+  if ((host !== loopback && !privateAddress(host)) || port === undefined || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new DevHubError(`Native service ${service} has no verified preview address`, "preview_port", 409);
+  }
+  return { host, port };
+}
 
 /** Docker operations execute against the local Ubuntu Engine, even when the caller has another context selected. */
 export function hostExecutor(run: Executor): Executor {
@@ -143,9 +151,17 @@ export class FeatureDocker {
     if (purgeData && resources.volumes.length) await this.docker(["volume", "rm", ...resources.volumes.map(({ name }) => name)], "docker_remove", "Could not purge verified feature volumes", 60_000, resources);
   }
 
-  async endpoint(env: Environment): Promise<Preview | undefined> {
+  async endpoint(env: Environment, recipe?: Recipe): Promise<Preview | undefined> {
     const proxy = env.resources.containers.find((container) => container.service === gateway && container.state === "running");
-    if (!proxy) return undefined;
+    if (!proxy) {
+      const routes = recipe?.routes ?? [];
+      const primary = routes.find(({ host }) => recipe?.previewDomain ? !host : !!host) ?? routes[0];
+      const native = nativeServices(recipe);
+      if (!primary || routes.some(({ service }) => !native.has(service))) return undefined;
+      const { host, port } = nativeEndpoint(env, primary.service);
+      if (host !== loopback && !primary.host && !recipe?.previewDomain) throw new DevHubError("A native preview on the Docker bridge needs a proxy alias for its loopback tunnel", "proxy_unavailable", 409);
+      return { url: `http://${host}:${port}`, port, tunnel: { remoteHost: loopback, remotePort: host === loopback ? port : featureProxyPort() } };
+    }
     const output = await this.docker(["port", proxy.id, "8080/tcp"], "preview_port", "Could not inspect the assigned preview port");
     const match = /^127\.0\.0\.1:(\d+)\s*$/.exec(output);
     const port = Number(match?.[1]);
@@ -153,12 +169,17 @@ export class FeatureDocker {
     return { url: `http://127.0.0.1:${port}`, port, tunnel: { remoteHost: "127.0.0.1", remotePort: port } };
   }
 
-  async health(recipe: Recipe, preview?: Preview): Promise<boolean> {
-    if (!recipe.routes.length) return true;
+  async health(recipe: Recipe, preview?: Preview, env?: Environment): Promise<boolean> {
+    const native = nativeServices(recipe);
+    const routes = recipe.routes.filter(({ service }) => !native.has(service));
+    if (!routes.length) return true;
     if (!preview) return false;
-    const results = await Promise.all(recipe.routes.map(async (route) => {
+    const origin = `http://${preview.tunnel.remoteHost}:${preview.tunnel.remotePort}`;
+    const results = await Promise.all(routes.map(async (route) => {
+      if (route.host && !env) return false;
       try {
-        const response = await fetch(preview.url + (route.healthPath ?? route.path), { signal: AbortSignal.timeout(3000), redirect: "manual" });
+        const headers = route.host && env ? { Host: routeHostname(env, recipe, route.host) } : undefined;
+        const response = await fetch(origin + (route.healthPath ?? route.path), { headers, signal: AbortSignal.timeout(3000), redirect: "manual" });
         await response.body?.cancel();
         return response.ok;
       } catch { return false; }
@@ -167,32 +188,58 @@ export class FeatureDocker {
   }
 
   async syncDomain(env: Environment, recipe: Recipe, directory: string, preview?: Preview): Promise<string | undefined> {
-    if (!recipe.previewDomain) return undefined;
-    const host = previewHost(env, recipe.previewDomain);
+    const labels = [...new Set(recipe.routes.flatMap(({ host }) => host ? [host] : []))];
+    const unnamed = recipe.routes.filter(({ host }) => !host);
+    const legacy = recipe.previewDomain && (unnamed.length || !labels.length) ? previewHost(env, recipe.previewDomain) : undefined;
+    if (preview && !legacy && !labels.length) return undefined;
     const file = join(this.infraDir, "data", "caddy", "sites", env.id + ".caddy");
     const pending = join(directory, "proxy-reload-pending");
     if (!preview && !existsSync(file) && !existsSync(pending)) return undefined;
-    const composePort = featureProxyPort();
     const mounts = await this.run(["docker", "inspect", "--format", '{{.State.Status}}\t{{range .Mounts}}{{if eq .Destination "/etc/caddy"}}{{.Source}}{{end}}{{end}}', "infra-caddy"], { timeoutMs: 5000 });
     const expected = "running\t" + join(this.infraDir, "data", "caddy");
     // The .localhost alias of a DevHub project feature is optional, like the project's own: Caddy reads it when the proxy starts.
-    if (preview && !recipe.generated && (mounts.code !== 0 || mounts.stdout.trim() !== expected)) throw new DevHubError("Start the DevHub proxy profile on this Ubuntu host before enabling domain aliases", "proxy_unavailable", 409);
+    const running = mounts.code === 0 && mounts.stdout.trim() === expected;
+    if (preview && !recipe.generated && !running) throw new DevHubError("Start the DevHub proxy profile on this Ubuntu host before enabling domain aliases", "proxy_unavailable", 409);
+    let url: string | undefined;
+    let urls: Record<string, string> | undefined;
+    let changed = true;
     if (preview) {
-      const next = `http://${host} {\n\tbind 127.0.0.1\n\treverse_proxy 127.0.0.1:${preview.port}\n}\n`;
-      if (existsSync(file) && readFileSync(file, "utf8") === next && !existsSync(pending)) return `http://${host}${composePort === 80 ? "" : ":" + composePort}`;
-      writeFileSync(pending, "", { mode: 0o600 });
-      writeFileSync(file + ".tmp", next, { mode: 0o600 });
-      renameSync(file + ".tmp", file);
+      const port = featureProxyPort();
+      const native = nativeServices(recipe);
+      const upstream = `${loopback}:${preview.port}`;
+      const site = (host: string, routes: Recipe["routes"]) => {
+        if (routes.every(({ service }) => !native.has(service))) return renderSites([{ host, upstream }]);
+        return renderRoutedSite(host, routes.map(({ path, service }) => {
+          if (!native.has(service)) return { path, upstream };
+          const target = nativeEndpoint(env, service);
+          return { path, upstream: `${target.host}:${target.port}` };
+        }));
+      };
+      const sites = labels.map((label) => site(routeHostname(env, recipe, label), recipe.routes.filter(({ host }) => host === label)));
+      if (legacy) sites.unshift(site(legacy, unnamed));
+      const next = sites.join("\n");
+      urls = labels.length ? Object.fromEntries(labels.map((label) => [label, routeOrigin(env, recipe, label)])) : undefined;
+      url = legacy ? `http://${legacy}${port === 80 ? "" : `:${port}`}` : Object.values(urls ?? {})[0];
+      changed = !existsSync(file) || readFileSync(file, "utf8") !== next || existsSync(pending);
+      if (changed) {
+        writeFileSync(pending, "", { mode: 0o600 });
+        writeFileSync(file + ".tmp", next, { mode: 0o600 });
+        renameSync(file + ".tmp", file);
+      }
     } else {
       writeFileSync(pending, "", { mode: 0o600 });
       rmSync(file, { force: true });
     }
-    if (mounts.code === 0 && mounts.stdout.trim() === expected) {
+    if (changed && running) {
       const reload = await this.run(["docker", "exec", "infra-caddy", "caddy", "reload", "--config", "/etc/caddy/Caddyfile"], { timeoutMs: 30_000 });
       if (reload.code !== 0) throw new DevHubError("Caddy rejected the feature route update", "proxy_reload", 409);
     }
-    rmSync(pending, { force: true });
-    return preview ? `http://${host}${composePort === 80 ? "" : ":" + composePort}` : undefined;
+    if (changed) rmSync(pending, { force: true });
+    if (preview) {
+      if (urls) preview.urls = urls;
+      else delete preview.urls;
+    }
+    return url;
   }
 
   logs(containerId: string, tail: number): Promise<ExecResult> {

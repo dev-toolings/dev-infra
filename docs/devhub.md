@@ -215,23 +215,28 @@ D-Bus session. Project `.env` may set `COMPOSE_PROJECT_NAME` and
 
 ## Features for parallel agents
 
-A feature runs another branch of a project DevHub runs in Docker (created with `devhub new` in
-Docker mode, or imported), beside the project and at the same time. Each agent works in its own
-worktree, with its own containers and its own copy of the database.
+Start from an existing checkout in an approved workspace, or request a new
+branch. Run the two examples as separate assignments.
 
 ```sh
-devhub env create shop --feature fix-auth --json
-devhub env exec ID --service app -- bun test
-devhub env stop ID
-devhub env destroy ID --purge-data --remove-worktrees   # --force drops uncommitted work and ignored files
+devhub env attach --here --mission TASK-42 --profile code
+devhub env handoff --here --json
+devhub env destroy --here
 ```
 
-The feature engine, its recipes, isolation levels and JSON contract are described in
-[feature-environments.md](feature-environments.md#a-feature-of-a-devhub-project). A feature of a
-DevHub project needs no recipe: its worktree starts from the project's `HEAD`, its database is a
-private copy of the project's Postgres database, and it stops after 24 hours without activity.
-`devhub serve` reconciles features every 15 minutes, or install the timer with
-`devhub env timer-install`. `project remove` refuses a project whose features are not destroyed.
+```sh
+devhub env plan shop --mission TASK-43 --new-branch fix/login --base origin/main
+devhub env create shop --mission TASK-43 --new-branch fix/login --base origin/main
+devhub env handoff --project shop --mission TASK-43
+devhub env stop ID
+```
+
+The [environment guide](feature-environments.md) explains adoption, profiles,
+private data, preview URLs, native services and recovery. A newly derived
+mission for a Docker project starts from empty stores. The legacy command
+without a mission or profile keeps its database copy behavior.
+`devhub serve` reconciles every 15 minutes. A separate opt-in user timer
+runs once a minute. Stopping an idle feature keeps its worktrees and data.
 
 `devhub exec PROJECT -- COMMAND` runs `sh -c COMMAND` in the `app` container of a project
 DevHub runs in Docker, never on this machine. A single word after `--` is a command line
@@ -257,15 +262,17 @@ sites are not HTTPS.
 
 ## MCP server for agents
 
-`devhub mcp` serves the Model Context Protocol on stdio, so an agent drives its own feature.
-Its tools: `projects_list`, `feature_create`, `feature_status`, `feature_exec`,
-`feature_destroy`, `project_action`, `project_status`, `project_logs` and `exec`. It runs as your user, like the CLI, so it takes
-no pairing code: any process that can start it can already run `devhub`. Secrets in command
-output and errors are redacted.
+Choose one project and mission for the agent's stdio server. Keep that pair
+when the client reconnects. A bare `devhub mcp` refuses to start.
 
 ```sh
-claude mcp add devhub -- devhub mcp
+claude mcp add --scope local devhub -- devhub mcp --project shop --mission TASK-43
 ```
+
+The [agent guide](agent-missions.md) covers the scoped tools, retry behavior
+and example skill. An explicit `devhub mcp --operator` exposes project controls.
+Data purge and force remain separate CLI actions. The tool scope does not
+restrict a client's own shell on the same host.
 
 ## Maintenance
 

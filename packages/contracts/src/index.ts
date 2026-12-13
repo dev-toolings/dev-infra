@@ -73,7 +73,9 @@ export interface OperationsPort {
  inventory(): Promise<ContainerInfo[]>;
  followContainer(id: string, since: string | undefined, onLine: (line: ContainerLogLine) => void): Promise<FollowHandle>;
 }
-export interface Detection { path: string; name: string; git: "repository"|"worktree"|"none"; stacks: string[]; composeFiles: string[]; makeTargets: string[]; components: Component[]; warnings: string[] }
+export interface Detection { path: string; name: string; git: "repository"|"worktree"|"none"; stacks: string[]; composeFiles: string[]; makeTargets: string[]; components: Component[]; warnings: string[];
+ evidence?: string[]; portLinks?: { service: string; published: number; target: number; status: "confirmed" | "needs_confirmation"; evidence: string[] }[];
+}
 export interface Preset { id: string; name: string; description: string }
 export interface SetupInput { path: string; name: string; preset: string; id?: string; composeProjectName?: string }
 export interface PlannedFile { path: string; content: string }

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Attach a caller-owned Git worktree with `devhub env attach --here --mission ID`.
+  Resume work with `env handoff`, choose a resource profile, start a named
+  branch or combine pinned commits in a separate integration worktree.
+- Preview a registered application's recipe with `env adopt`. Configure private
+  data services, migration order, resource budgets and per-service hostnames.
+  The panel shows mission ownership, idle eligibility and scheduler status.
+- Run trusted native components with explicit operator opt-in. Preview a
+  disposable Proxmox guest with `env machine plan` and an existing pvecli context.
 - `devhub env bind ID TEMPLATE --repo NAME=PATH` previews approved local paths
   for a portable hardened recipe. `--apply` saves it without overwriting an
   existing recipe or project. The Adminer example exercises two PostgreSQL
@@ -19,11 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `shared`, `dedicated` (no external network or volume) or `hardened` (also no capabilities
   beyond the listed ones, `no-new-privileges`, the host user in writable worktree mounts and no
   Internet access except for the listed services). See `docs/feature-environments.md`.
-- `devhub env create PROJECT` also takes a project DevHub runs in Docker, without a recipe: the
-  feature gets its own worktree, image and env file and a private copy of the project's
-  Postgres database, dropped by `destroy --purge-data`.
+- Managed projects derive a recipe automatically. Named missions request fresh private data services. A legacy create without a mission or profile still copies the project database.
 - `devhub exec PROJECT -- COMMAND` runs a command in the app container of a Docker project.
-- `devhub mcp`: an MCP server on stdio, so coding agents create, run and inspect their feature.
+- `devhub mcp` requires `--project PROJECT --mission ID` for scoped agents or `--operator` for administrative tools. Move forced removal and data purge to the CLI.
 - The `proxy` profile runs Caddy (`infra-caddy`): every project answers on
   `http://<project>.localhost`, a feature on `http://<feature>-<id>.<project>.localhost`.
 - Each project card of the panel has a button to remove the project from DevHub, after a

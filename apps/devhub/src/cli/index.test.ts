@@ -78,6 +78,30 @@ describe("runCli", () => {
     expect(JSON.parse(output)).toMatchObject({ version: 1, error: { code: "unsupported" } });
   });
 
+  it("refuses new mission features on older hosts instead of falling back to full application creation", async () => {
+    capture();
+    const { services } = fixture();
+    for (const args of [["attach", "--here", "--mission", "T-1"], ["create", "shop", "checkout", "--profile", "code"],
+      ["adopt", "shop"], ["test", "--here"], ["resume", "ef-demo"], ["plan", "demo", "checkout"]]) {
+      output = "";
+      expect(await runCli(["env", ...args, "--json"], services, options)).toBe(1);
+      expect(JSON.parse(output)).toMatchObject({ version: 1, error: { code: "unsupported" } });
+    }
+  });
+
+  it("resolves the current directory and passes declared local checkout ownership to the host", async () => {
+    capture();
+    const { services } = fixture();
+    let received: unknown;
+    Object.assign(services.environments!, {
+      identify: async (path: string) => path === process.cwd() ? "shop" : "wrong",
+      plan: async () => { throw new Error("plan not requested"); },
+      create: async (input: unknown) => { received = input; return { observed: "ready" }; },
+    });
+    expect(await runCli(["env", "attach", "--here", "--mission", "T-1", "--json"], services, options)).toBe(0);
+    expect(received).toEqual({ project: "shop", feature: "T-1", mission: "T-1", profile: "code", build: false, worktrees: { "*": process.cwd() } });
+  });
+
   it("handles root add, list, and remove", async () => {
     capture(); const { services } = fixture();
     expect(await runCli(["root", "add", "/tmp/work", "--label", "work"], services, options)).toBe(0);
@@ -121,6 +145,24 @@ describe("runCli", () => {
     expect(await runCli(["project", "start", "shop"], services, options)).toBe(1);
     setScanState("failed");
     expect(await runCli(["maintenance", "scan", "sha256:bad"], services, options)).toBe(1);
+  });
+
+  it("shows a generated auth service origin while keeping similarly named private output redacted", async () => {
+    capture();
+    const { services, environment } = fixture();
+    const auth = "http://auth-login-aabb0011.localhost:8081";
+    const preview = { url: "http://127.0.0.1:8001", urls: { auth, password: "private-fixture" } };
+    Object.assign(services.environments!, {
+      preview: async () => preview,
+      status: async () => ({ ...environment, preview, observed: "ready", operation: undefined }),
+    });
+    for (const action of ["preview", "status"]) {
+      output = "";
+      expect(await runCli(["env", action, environment.id, "--json"], services, options)).toBe(0);
+      const data = JSON.parse(output).data;
+      expect((data.preview ?? data).urls.auth).toBe(auth);
+      expect(output).not.toContain("private-fixture");
+    }
   });
 
   it("returns versioned environment data and preserves failed create identity", async () => {

@@ -13,6 +13,11 @@ if ! help="$("$cli" env bind --help 2>/dev/null)" || [[ "$help" != *"devhub env 
   echo "This CLI lacks env bind. Run make install from the verified DevHub checkout and check PATH." >&2
   exit 1
 fi
+if ! help="$("$cli" env attach --help 2>/dev/null)" || [[ "$help" != *"--mission"* ]] ||
+   ! help="$("$cli" mcp --help 2>/dev/null)" || [[ "$help" != *"--operator"* ]]; then
+  echo "This CLI lacks scoped missions. Run make install from the verified DevHub checkout and check PATH." >&2
+  exit 1
+fi
 printf 'CLI: %s (%s)\n' "$(command -v "$cli")" "$("$cli" version)"
 "$cli" env recipes --json | jq -e '.version == 1 and (.data | type == "array")' >/dev/null
 report="$("$cli" env doctor --json)"

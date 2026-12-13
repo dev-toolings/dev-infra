@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "repositories": {
+    "app": {
+      "path": "/ABSOLUTE/PATH/TO/agent-mission",
+      "ref": "HEAD"
+    }
+  },
+  "isolation": "hardened",
+  "compose": {
+    "repository": "app",
+    "files": [
+      {
+        "repository": "app",
+        "path": "compose.yml"
+      }
+    ],
+    "services": [
+      "runner",
+      "api",
+      "worker",
+      "web",
+      "pro"
+    ]
+  },
+  "bootstrapServices": [
+    "runner"
+  ],
+  "testServices": [
+    "runner"
+  ],
+  "data": {
+    "postgres": "postgres:17-alpine",
+    "redis": "redis:7-alpine",
+    "rabbitmq": "rabbitmq:4-management-alpine",
+    "meilisearch": "getmeili/meilisearch:v1.48",
+    "mailpit": "axllent/mailpit:v1.30.7@sha256:d5ecbb067db3705fa953d79e1b7f81ef84038df67aba6c52825d8c02a1ea748a"
+  },
+  "dataClients": [
+    "runner",
+    "api",
+    "worker"
+  ],
+  "origins": {
+    "web": {
+      "API_ORIGIN": "api"
+    },
+    "pro": {
+      "API_ORIGIN": "api"
+    },
+    "api": {
+      "WEB_ORIGIN": "web",
+      "PRO_ORIGIN": "pro"
+    }
+  },
+  "routes": [
+    {
+      "host": "web",
+      "path": "/",
+      "service": "web",
+      "port": 3000,
+      "healthPath": "/health"
+    },
+    {
+      "host": "pro",
+      "path": "/",
+      "service": "pro",
+      "port": 3001,
+      "healthPath": "/health"
+    },
+    {
+      "host": "api",
+      "path": "/",
+      "service": "api",
+      "port": 8100,
+      "healthPath": "/health"
+    }
+  ],
+  "steps": [
+    {
+      "id": "schema",
+      "phase": "migrate",
+      "service": "runner",
+      "argv": [
+        "bun",
+        "--no-env-file",
+        "fixture.ts",
+        "migrate"
+      ],
+      "timeoutSeconds": 40
+    },
+    {
+      "id": "verify-isolation",
+      "phase": "test",
+      "service": "runner",
+      "argv": [
+        "bun",
+        "--no-env-file",
+        "fixture.ts",
+        "test"
+      ],
+      "timeoutSeconds": 40
+    }
+  ],
+  "resources": {
+    "cpus": 1,
+    "memoryMiB": 512,
+    "pids": 512,
+    "budget": {
+      "cpus": 12,
+      "memoryMiB": 6144
+    }
+  },
+  "idleMinutes": 45
+}

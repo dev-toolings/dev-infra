@@ -1,5 +1,8 @@
 import { DevHubError } from "@devhub/contracts";
-import type { Action, RemediationInput } from "@devhub/contracts";
+import type { Action, CreateEnvironment, RemediationInput } from "@devhub/contracts";
+import { missionId } from "../environments/profiles";
+import type { McpScope } from "../mcp";
+import { MACHINE_HELP, parseMachineArgs, type MachineCommand } from "./machine";
 
 type JsonOption = { json: boolean };
 
@@ -90,7 +93,11 @@ export type ParsedCommand =
     } & JsonOption)
   | ({ command: "env"; action: "list" | "doctor" | "reconcile" | "recipes" | "timer-install" } & JsonOption)
   | ({ command: "env"; action: "bind"; id: string; template: string; repositories: Record<string, string>; apply: boolean } & JsonOption)
-  | ({ command: "env"; action: "create"; project: string; feature: string; refs: Record<string, string>; branches: Record<string, string>; build: boolean; idempotencyKey?: string } & JsonOption)
+  | ({ command: "env"; action: "create" | "plan" | "attach" | "integrate" } & CreateEnvironment & JsonOption)
+  | ({ command: "env"; action: "handoff"; id?: string; project?: string; mission?: string; here?: string } & JsonOption)
+  | ({ command: "env"; action: "adopt"; project: string; corrections?: string; apply: boolean } & JsonOption)
+  | ({ command: "env"; action: "machine"; machine: MachineCommand } & JsonOption)
+  | ({ command: "env"; action: "resume"; id: string; retryStep?: string } & JsonOption)
   | ({ command: "env"; action: "status" | "stop" | "test"; id: string } & JsonOption)
   | ({ command: "env"; action: "start"; id: string; build?: boolean; retryStep?: string } & JsonOption)
   | ({ command: "env"; action: "preview"; id: string } & JsonOption)
@@ -99,7 +106,7 @@ export type ParsedCommand =
   | ({ command: "env"; action: "exec"; id: string; service: string; timeout?: number; argv: string[] } & JsonOption)
   | ({ command: "exec"; project: string; timeout?: number; shell: string } & JsonOption)
   | ({ command: "proxy"; action: "sync" } & JsonOption)
-  | { command: "mcp" }
+  | { command: "mcp"; scope: McpScope }
   | { command: "infra"; args: string[] };
 
 type OptionDefinition =
@@ -140,13 +147,16 @@ const USAGE = [
   "      [--cursor N] [--follow]",
   "  env bind ID TEMPLATE --repo NAME=PATH... [--apply]",
   "  env list | create PROJECT [FEATURE] [--feature FEATURE] [--base REF] [--ref NAME=REF]...",
-  "      [--branch NAME=BRANCH]... [--build] [--idempotency-key KEY]",
+  "      [--branch NAME=BRANCH]... [--build] [--idempotency-key KEY] [--new-branch BRANCH]",
+  "  env plan|attach|integrate [PROJECT] --mission TICKET [--profile code|tests|application]",
+  "      [--here] [--repo NAME=PATH]... [--merge NAME=REF]... [--allow-native]",
+  "  env handoff ID|--here|--mission TICKET | resume ID | adopt PROJECT | machine --help",
   "      status|start|stop|destroy|logs|exec|test|preview ID",
   "      start [--build] [--retry-step STEP]",
   "      reconcile | doctor | recipes | timer-install",
   "  exec PROJECT [--timeout SECONDS] -- COMMAND...",
   "  proxy sync",
-  "  mcp      MCP server on stdio, for coding agents",
+  "  mcp --project PROJECT --mission TICKET | mcp --operator",
   "  maintenance inventory | scan IMAGE_ID | scans [SCAN_ID] | changes",
   "  maintenance preview --project ID --component ID --file REL",
   "      --replacement REF [--service NAME] [--stage NAME]",
@@ -203,9 +213,17 @@ const COMMAND_USAGE: Record<string, string> = {
   "project check": "Usage: devhub project check ID [--component ID,...]... [--json]",
   "project status": "Usage: devhub project status ID [--json]",
   "project logs": "Usage: devhub project logs ID [--component ID] [--limit 1..1000] [--cursor N] [--follow] [--json]",
-  env: "Usage: devhub env <bind|list|create|status|start|stop|destroy|logs|exec|test|preview|reconcile|doctor|recipes|timer-install>",
+  env: "Usage: devhub env <plan|attach|handoff|integrate|adopt|machine|bind|list|create|status|start|resume|stop|destroy|logs|exec|test|preview|reconcile|doctor|recipes|timer-install>\nUse --here instead of ID inside an attached or managed checkout.",
   "env bind": "Usage: devhub env bind ID TEMPLATE --repo NAME=PATH... [--apply] [--json]\nPreview a hardened local recipe. Repeat --repo for each repository. Only --apply writes a recipe.",
-  "env create": "Usage: devhub env create PROJECT [FEATURE] [--feature FEATURE] [--base REF] [--ref NAME=REF]... [--branch NAME=BRANCH]... [--build] [--idempotency-key KEY] [--json]",
+  "env create": "Usage: devhub env create PROJECT [FEATURE] [--feature FEATURE] [--mission TICKET] [--profile code|tests|application] [--base REF] [--ref NAME=REF]... [--branch NAME=BRANCH]... [--new-branch BRANCH] [--allow-native] [--copy-database] [--build] [--idempotency-key KEY] [--json]",
+  "env plan": "Usage: devhub env plan [PROJECT] [--feature FEATURE] [--mission TICKET] [--profile code|tests|application] [--here] [--repo NAME=PATH]... [--ref NAME=REF]... [--merge NAME=REF]... [--new-branch BRANCH] [--json]\nResolve Git revisions and service selection without creating a checkout or starting services.",
+  "env attach": "Usage: devhub env attach [--project PROJECT] --mission TICKET [--here] [--repo NAME=PATH]... [--profile code|tests|application] [--allow-native] [--json]\nUse an existing Git checkout. The default profile is code. Its files remain yours.",
+  "env integrate": "Usage: devhub env integrate PROJECT [--feature FEATURE] [--mission TICKET] [--profile code|tests|application] [--base REF] [--ref NAME=REF]... [--merge NAME=REF]... [--json]\nCombine pinned commits in argument order in new worktrees.",
+  "env handoff": "Usage: devhub env handoff ID | --here | --mission TICKET [--project PROJECT] [--json]",
+  "env resume": "Usage: devhub env resume ID [--retry-step STEP] [--json]\nResume the last failed or interrupted launch or removal, including previously requested cleanup.",
+  "env adopt": "Usage: devhub env adopt PROJECT [--corrections FILE] [--apply] [--json]\nPreview an existing project. Only --apply saves a validated recipe in the DevHub catalog.",
+  "env machine": MACHINE_HELP,
+  mcp: "Usage: devhub mcp --project PROJECT --mission TICKET | devhub mcp --operator\nServe one assignment over stdio. Operator mode includes administrative project tools.",
   "env start": "Usage: devhub env start ID [--build] [--retry-step STEP] [--json]",
   "env exec": "Usage: devhub env exec ID --service SERVICE [--timeout SECONDS] [--json] -- COMMAND...",
   maintenance: [
@@ -630,47 +648,92 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
   if (command === "env") {
     if (!rest[0] || isHelpToken(rest[0])) return makeHelp([command]);
     const [action, ...args] = rest;
-    ensureKnownAction(command, action!, ["bind", "list", "create", "status", "start", "stop", "destroy", "logs", "exec", "test", "preview", "reconcile", "doctor", "recipes", "timer-install"]);
-    if (containsHelp(args)) return makeHelp([command, action!]);
+    ensureKnownAction(command, action!, ["plan", "attach", "integrate", "adopt", "machine", "handoff", "resume", "bind", "list", "create", "status", "start", "stop", "destroy", "logs", "exec", "test", "preview", "reconcile", "doctor", "recipes", "timer-install"]);
+    if (containsHelp(action === "exec" && args.includes("--") ? args.slice(0, args.indexOf("--")) : args)) return makeHelp([command, action!]);
     if (["list", "doctor", "reconcile", "recipes", "timer-install"].includes(action!)) {
       const parsed = collectOptions(args, {}); noPositionals(parsed);
       return { command, action: action as "list" | "doctor" | "reconcile" | "recipes" | "timer-install", json: parsed.json };
     }
-    if (action === "create" || action === "bind") {
+    if (action === "machine") {
+      const machine = parseMachineArgs(args);
+      return { command, action, machine, json: machine.json };
+    }
+    if (action === "adopt") {
+      const parsed = collectOptions(args, { corrections: { kind: "value" }, apply: { kind: "boolean" } });
+      const [project] = exactPositionals(parsed, 1, "a registered project ID");
+      return { command, action, project: project!, apply: parsed.flags.has("apply"), corrections: stringValue(parsed, "corrections"), json: parsed.json };
+    }
+    if (action === "handoff") {
+      const parsed = collectOptions(args, { here: { kind: "boolean" }, mission: { kind: "value" }, project: { kind: "value" } });
+      const [id] = parsed.positionals, mission = stringValue(parsed, "mission"), project = stringValue(parsed, "project");
+      const here = parsed.flags.has("here") ? process.cwd() : undefined;
+      if (parsed.positionals.length > 1 || (id && (mission || project || here)) || (!id && !mission && !here)) usageError("Select an ID, --mission or --here.");
+      return { command, action, id, mission, project, here, json: parsed.json };
+    }
+    if (action === "create" || action === "bind" || action === "plan" || action === "attach" || action === "integrate") {
       const parsed = collectOptions(args, action === "bind"
         ? { repo: { kind: "value", repeat: true }, apply: { kind: "boolean" } }
-        : { feature: { kind: "value" }, base: { kind: "value" }, ref: { kind: "value", repeat: true }, branch: { kind: "value", repeat: true }, build: { kind: "boolean" }, "idempotency-key": { kind: "value" } });
-      const pairs = (name: string) => {
+        : { feature: { kind: "value" }, base: { kind: "value" }, ref: { kind: "value", repeat: true }, branch: { kind: "value", repeat: true },
+          build: { kind: "boolean" }, "idempotency-key": { kind: "value" }, mission: { kind: "value" }, profile: { kind: "value" },
+          "new-branch": { kind: "value" }, "allow-native": { kind: "boolean" }, "copy-database": { kind: "boolean" }, merge: { kind: "value", repeat: true },
+          here: { kind: "boolean" }, project: { kind: "value" }, repo: { kind: "value", repeat: true } });
+      const entries = (name: string): [string, string][] => {
         const values = parsed.values.get(name);
-        const entries = values === undefined ? [] : Array.isArray(values) ? values : [values];
-        const mapped: Array<[string, string]> = [];
-        const seen = new Set<string>();
-        for (const item of entries) {
+        return (values === undefined ? [] : Array.isArray(values) ? values : [values]).map((item) => {
           const at = item.indexOf("=");
           if (at < 1 || at === item.length - 1) usageError(`--${name} takes NAME=VALUE.`);
-          const key = item.slice(0, at);
-          if (seen.has(key)) usageError(`--${name} cannot repeat a name.`);
-          seen.add(key);
-          mapped.push([key, item.slice(at + 1)]);
-        }
-        return Object.fromEntries(mapped);
+          return [item.slice(0, at), item.slice(at + 1)];
+        });
+      };
+      const pairs = (name: string) => {
+        const items = entries(name);
+        if (new Set(items.map(([key]) => key)).size !== items.length) usageError(`--${name} cannot repeat a name.`);
+        return Object.fromEntries(items);
       };
       if (action === "bind") {
         const [id, template] = exactPositionals(parsed, 2, "a recipe ID and a template file");
         if (!parsed.values.has("repo")) usageError("Map each repository with --repo NAME=PATH.");
         return { command, action, id: id!, template: template!, repositories: pairs("repo"), apply: parsed.flags.has("apply"), json: parsed.json };
       }
-      if (parsed.positionals.length < 1 || parsed.positionals.length > 2) usageError("Expected a project ID and optional feature name.");
-      const [project, positionalFeature] = parsed.positionals;
-      const optionFeature = stringValue(parsed, "feature");
+      const here = parsed.flags.has("here"), mapped = pairs("repo"), attaching = here || parsed.values.has("repo");
+      const mission = stringValue(parsed, "mission"), newBranch = stringValue(parsed, "new-branch");
+      const profile = stringValue(parsed, "profile") ?? (attaching ? "code" : undefined);
+      if (profile !== undefined && profile !== "code" && profile !== "tests" && profile !== "application") usageError("Use --profile code, tests or application.");
+      if (mission !== undefined && !missionId.test(mission)) usageError("Use a short mission or ticket identifier.");
+      if (action === "attach" && !attaching) usageError("Attach using --here or --repo NAME=PATH.");
+      if (attaching && (action !== "attach" && action !== "plan" || !mission)) usageError("Use env attach or env plan with --mission to attach a checkout.");
+      if (here && Object.hasOwn(mapped, "*")) usageError("The current checkout was specified twice.");
+      if (here) mapped["*"] = process.cwd();
+      const selectedProject = stringValue(parsed, "project");
+      if (parsed.positionals.length > 2 || (selectedProject && parsed.positionals.length)) usageError("Expected one project ID and optional feature name.");
+      const project = selectedProject ?? parsed.positionals[0] ?? (here ? "" : usageError("Expected a project ID."));
+      const positionalFeature = parsed.positionals[1], optionFeature = stringValue(parsed, "feature");
       if (positionalFeature !== undefined && optionFeature !== undefined) usageError("Give the feature name once, either positionally or with --feature.");
-      const feature = positionalFeature ?? optionFeature ?? usageError("A feature name is required (use --feature FEATURE).");
+      const feature = positionalFeature ?? optionFeature ?? mission ?? usageError("A feature name is required (use --feature FEATURE).");
       const refs = pairs("ref"), branches = pairs("branch"), base = stringValue(parsed, "base");
       if (base !== undefined) {
         if (Object.hasOwn(refs, "*")) usageError("--base cannot be combined with --ref *=REF.");
         refs["*"] = base;
       }
-      return { command, action, project: project!, feature, refs, branches, build: parsed.flags.has("build"), idempotencyKey: stringValue(parsed, "idempotency-key"), json: parsed.json };
+      if (newBranch && (attaching || Object.keys(branches).length)) usageError("Use --new-branch without existing checkouts or branches.");
+      if (parsed.flags.has("copy-database") && action !== "create" && action !== "plan") usageError("Use --copy-database for a managed project only.");
+      const integrate: Record<string, string[]> = Object.create(null);
+      for (const [name, ref] of entries("merge")) (integrate[name] ??= []).push(ref);
+      if (action === "integrate" && !Object.keys(integrate).length && !Object.keys(refs).length) usageError("Select integration inputs with --ref or --merge.");
+      if (parsed.values.has("merge") && action !== "integrate" && action !== "plan") usageError("Use env integrate or env plan for --merge.");
+      if (action === "integrate" && Object.keys(branches).length) usageError("Integration uses new worktrees.");
+      return { command, action, project, feature, refs, branches, build: parsed.flags.has("build"), idempotencyKey: stringValue(parsed, "idempotency-key"),
+        ...(mission ? { mission } : {}), ...(newBranch ? { newBranch } : {}), ...(profile ? { profile } : {}),
+        ...(parsed.flags.has("copy-database") ? { copyDatabase: true } : {}),
+        ...(parsed.flags.has("allow-native") ? { allowNative: true } : {}), ...(attaching ? { worktrees: mapped } : {}),
+        ...(Object.keys(integrate).length ? { integrate } : {}), json: parsed.json };
+    }
+    // A selector belongs to DevHub only before the command delimiter, never inside exec's argv.
+    const before = args.indexOf("--");
+    const selector = args.slice(0, before === -1 ? args.length : before).indexOf("--here");
+    if (selector !== -1) {
+      args.splice(selector, 1);
+      args.unshift("@here");
     }
     if (action === "exec") {
       const split = args.indexOf("--");
@@ -681,12 +744,13 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
       const timeoutSeconds = optionalInteger(parsed, "timeout", 1, 600);
       return { command, action, id: id!, service: (optionService ?? positionalService)!, timeout: timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000, argv: args.slice(split + 1), json: parsed.json };
     }
-    const parsed = collectOptions(args, action === "destroy" ? { "purge-data": { kind: "boolean" }, "remove-worktrees": { kind: "boolean" }, force: { kind: "boolean" } } : action === "logs" ? { tail: { kind: "value" }, service: { kind: "value" } } : action === "start" ? { build: { kind: "boolean" }, "retry-step": { kind: "value" } } : {});
+    const parsed = collectOptions(args, action === "destroy" ? { "purge-data": { kind: "boolean" }, "remove-worktrees": { kind: "boolean" }, force: { kind: "boolean" } } : action === "logs" ? { tail: { kind: "value" }, service: { kind: "value" } } : action === "resume" ? { "retry-step": { kind: "value" } } : action === "start" ? { build: { kind: "boolean" }, "retry-step": { kind: "value" } } : {});
     const optionService = action === "logs" ? stringValue(parsed, "service") : undefined;
     const [id, positionalService] = exactPositionals(parsed, action === "logs" && optionService === undefined && parsed.positionals.length > 1 ? 2 : 1, action === "logs" ? "an environment ID and optional service" : "an environment ID");
     if (action === "logs") return { command, action, id: id!, service: optionService ?? positionalService, tail: optionalInteger(parsed, "tail", 1, 1000), json: parsed.json };
     if (action === "destroy") return { command, action, id: id!, purgeData: parsed.flags.has("purge-data"), removeWorktrees: parsed.flags.has("remove-worktrees"), force: parsed.flags.has("force"), json: parsed.json };
     if (action === "start") return { command, action, id: id!, build: parsed.flags.has("build"), retryStep: stringValue(parsed, "retry-step"), json: parsed.json };
+    if (action === "resume") return { command, action, id: id!, retryStep: stringValue(parsed, "retry-step"), json: parsed.json };
     if (action === "preview") return { command, action, id: id!, json: parsed.json };
     return { command, action: action as "status" | "stop" | "test", id: id!, json: parsed.json };
   }
@@ -709,8 +773,15 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
   }
 
   if (command === "mcp") {
-    if (rest.length) usageError("The mcp command takes no arguments.");
-    return { command };
+    if (containsHelp(rest)) return makeHelp([command]);
+    const options = collectOptions(rest, { project: { kind: "value" }, mission: { kind: "value" }, operator: { kind: "boolean" } }, false);
+    noPositionals(options);
+    const project = stringValue(options, "project"), mission = stringValue(options, "mission");
+    if (options.flags.has("operator") && !project && !mission) return { command, scope: { operator: true } };
+    if (options.flags.size || !project || !mission || !/^[a-z0-9][a-z0-9_-]{0,55}$/.test(project) || !missionId.test(mission)) {
+      usageError("Start MCP with --project PROJECT --mission TICKET, or explicitly select --operator.");
+    }
+    return { command, scope: { project, mission } };
   }
 
   if (command === "serve" || command === "pair") {

@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DevHubError } from "@devhub/contracts";
 import type { Recipe } from "@devhub/contracts";
+import { validDataImage } from "./data-services";
 
 type Fields = Record<string, unknown>;
 export const recipeId = /^[a-z][a-z0-9-]{0,47}$/;
@@ -85,7 +86,7 @@ export function listRecipes(directory: string): { id: string }[] {
   }
 }
 export function parseRecipe(raw: unknown): Recipe {
-  const input = object(raw, "recipe", ["version", "repositories", "compose", "routes", "steps", "shared", "isolation", "capabilities", "internet", "resources", "idleMinutes", "localFiles", "previewDomain"]);
+  const input = object(raw, "recipe", ["version", "repositories", "compose", "routes", "steps", "shared", "isolation", "capabilities", "internet", "resources", "idleMinutes", "localFiles", "previewDomain", "data", "dataClients", "bootstrapServices", "testServices", "origins", "native", "hostAccess"]);
   if (input.version !== 1) recipeError("Only recipe version 1 is supported");
   const repositories = fromRecord(input.repositories, "repositories", (name, rawRepo) => {
     string(name, "repository name", identifier);
@@ -117,12 +118,43 @@ export function parseRecipe(raw: unknown): Recipe {
   });
   const service = (value: unknown) => string(value, "Compose service", serviceName);
   const services = distinct(array(compose.services ?? [], "compose.services", service), "Compose services");
+  const hostLabel = (label: unknown) => string(label, "route host label", /^[a-z][a-z0-9-]{0,20}[a-z0-9]$|^[a-z]$/);
   const routes = array(input.routes ?? [], "routes", (rawRoute) => {
-    const route = object(rawRoute, "route", ["path", "service", "port", "healthPath"]);
-    return { path: routePath(route.path), service: service(route.service), port: number(route.port, "route port", 1, 65535),
+    const route = object(rawRoute, "route", ["path", "service", "port", "healthPath", "host"]);
+    return { ...(route.host === undefined ? {} : { host: hostLabel(route.host) }), path: routePath(route.path), service: service(route.service), port: number(route.port, "route port", 1, 65535),
       ...(route.healthPath === undefined ? {} : { healthPath: routePath(route.healthPath) }) };
   }, 12);
-  distinct(routes.map((route) => route.path), "Route paths");
+  distinct(routes.map((route) => (route.host ?? "") + route.path), "Route paths per host");
+  const optionalServices = (key: string) => input[key] === undefined ? undefined : distinct(array(input[key], key, service), key);
+  const bootstrapServices = optionalServices("bootstrapServices"), testServices = optionalServices("testServices");
+  const dataClients = optionalServices("dataClients"), hostAccess = optionalServices("hostAccess");
+  const data = input.data === undefined ? undefined : fromRecord(input.data, "data", (key, value) => {
+    if (!["postgres", "redis", "rabbitmq", "meilisearch", "mailpit"].includes(key)) recipeError("Unknown private data service");
+    if (!validDataImage(value)) recipeError("Pin the data service image to a version");
+    return value;
+  });
+  const origins = input.origins === undefined ? undefined : fromRecord(input.origins, "origins", (target, variables) => {
+    service(target);
+    return fromRecord(variables, "service origins", (key, value) => {
+      if (!variable.test(key) || reservedVariablePrefix.test(key) || ["PATH", "HOME", "XDG_RUNTIME_DIR"].includes(key)) recipeError("Invalid origin variable");
+      const label = hostLabel(value);
+      if (!routes.some((route) => route.host === label)) recipeError("Unknown route host in origins");
+      return label;
+    });
+  });
+  const native = input.native === undefined ? undefined : array(input.native, "native", (item) => {
+    const proc = object(item, "native service", ["service", "repository", "cwd", "argv", "portVariable", "healthPath"]);
+    const argv = array(proc.argv, "native argv", (arg) => string(arg, "native argument"));
+    if (!argv[0] || argv[0].startsWith("-")) recipeError("A native service needs an executable");
+    const portVariable = string(proc.portVariable ?? "PORT", "native port variable", variable);
+    if (reservedVariablePrefix.test(portVariable) || ["PATH", "HOME", "XDG_RUNTIME_DIR"].includes(portVariable)) recipeError("Invalid native port variable");
+    const name = service(proc.service);
+    if (services.includes(name) || Object.hasOwn(data ?? {}, name)) recipeError("A native service name must be unique");
+    return { service: name, repository: repoName(proc.repository), argv, portVariable,
+      ...(proc.cwd === undefined ? {} : { cwd: relativePath(proc.cwd, "native cwd") }),
+      ...(proc.healthPath === undefined ? {} : { healthPath: routePath(proc.healthPath) }) };
+  }, 8);
+  distinct((native ?? []).map((item) => item.service), "Native services");
   const steps = array(input.steps ?? [], "steps", (rawStep) => {
     const step = object(rawStep, "step", ["id", "phase", "service", "argv", "cwd", "timeoutSeconds", "retry"]);
     const phase = string(step.phase, "step phase", /^(install|migrate|seed|check|test)$/) as Recipe["steps"][number]["phase"];
@@ -142,13 +174,17 @@ export function parseRecipe(raw: unknown): Recipe {
   const sharedResources = { networks: sharedNames(shared.networks, "shared.networks"), volumes: sharedNames(shared.volumes, "shared.volumes") };
   const isolation = string(input.isolation ?? "shared", "isolation", /^(shared|dedicated|hardened)$/) as Recipe["isolation"];
   if (isolation !== "shared" && (sharedResources.networks.length || sharedResources.volumes.length)) recipeError("Only the shared isolation level can use shared networks or volumes");
-  if (isolation !== "hardened" && (input.capabilities !== undefined || input.internet !== undefined)) recipeError("capabilities and internet apply to the hardened isolation level only");
+  if (isolation === "shared" && Object.keys(data ?? {}).length) recipeError("Private data services require dedicated or hardened isolation");
+  if (isolation === "hardened" && (hostAccess?.length || native?.length)) recipeError("Hardened isolation forbids native services and host access");
   const capabilities = fromRecord(input.capabilities ?? {}, "capabilities", (name, value) => {
     service(name);
     return distinct(array(value, "capabilities", (item) => string(item, "capability", keptCapability)), "capabilities");
   });
   const internet = distinct(array(input.internet ?? [], "internet", service), "internet");
-  const resources = object(input.resources ?? {}, "resources", ["cpus", "memoryMiB"]);
+  if (isolation !== "hardened" && Object.keys(capabilities).length) recipeError("capabilities apply to the hardened isolation level only");
+  if (isolation === "shared" && internet.length) recipeError("internet exceptions require dedicated or hardened isolation");
+  const resources = object(input.resources ?? {}, "resources", ["cpus", "memoryMiB", "pids", "budget"]);
+  const budget = resources.budget === undefined ? undefined : object(resources.budget, "resources.budget", ["cpus", "memoryMiB"]);
   const localFiles = array(input.localFiles ?? [], "localFiles", (rawFile) => {
     const file = object(rawFile, "local file", ["repository", "source", "target"]);
     return { repository: repoName(file.repository), source: absolute(file.source, "local file source"), target: relativePath(file.target, "local file target") };
@@ -162,7 +198,11 @@ export function parseRecipe(raw: unknown): Recipe {
     compose: { repository: repoName(compose.repository), files, services, vars, secretFiles,
       profiles: distinct(array(compose.profiles ?? [], "compose.profiles", (name) => string(name, "Compose profile", serviceName)), "Compose profiles") },
     routes, steps, shared: sharedResources, isolation, capabilities, internet,
-    resources: { cpus: number(resources.cpus ?? 1, "CPU limit", 0.1, 64, false), memoryMiB: number(resources.memoryMiB ?? 256, "memory limit", 32, 65536) },
+    bootstrapServices, testServices, data, dataClients, origins, hostAccess, native,
+    resources: { cpus: number(resources.cpus ?? 1, "CPU limit", 0.1, 64, false), memoryMiB: number(resources.memoryMiB ?? 256, "memory limit", 32, 65536),
+      ...(resources.pids === undefined ? {} : { pids: number(resources.pids, "process limit", 1, 65536) }),
+      ...(budget ? { budget: { cpus: number(budget.cpus, "CPU budget", 0.1, 1024, false),
+        memoryMiB: number(budget.memoryMiB, "memory budget", 32, 1_048_576) } } : {}) },
     idleMinutes: number(input.idleMinutes ?? 1440, "idle minutes", 1, 43200), localFiles, previewDomain,
   };
 }

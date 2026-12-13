@@ -43,6 +43,8 @@ setup() {
 #!/bin/sh
 case "$*" in
   "env bind --help") echo "Usage: devhub env bind ID TEMPLATE" ;;
+  "env attach --help") echo "Usage: devhub env attach --mission ID" ;;
+  "mcp --help") [ "${OLD_MCP:-false}" = true ] && exit 2; echo "Usage: devhub mcp --operator" ;;
   "version") echo "0.0.3" ;;
   "env recipes --json") echo '{"version":1,"data":[]}' ;;
   "env doctor --json")
@@ -54,6 +56,9 @@ SH
   run bash "$checkout/data/scripts/check-feature-install.sh" /bin/false
   [ "$status" -ne 0 ]
   [[ "$output" == *"lacks env bind"* ]]
+  OLD_MCP=true run bash "$checkout/data/scripts/check-feature-install.sh" "$checkout/bin/devhub"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"lacks scoped missions"* ]]
   COMPOSE_OK=false run bash "$checkout/data/scripts/check-feature-install.sh" "$checkout/bin/devhub"
   [ "$status" -ne 0 ]
   [[ "$output" == *"Compose 2.30"* ]]

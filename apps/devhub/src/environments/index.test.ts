@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execCommand } from "../runtime/executor";
 import { Catalog } from "../catalog";
 import type { Executor } from "@devhub/contracts";
 import { emptyResources } from "./docker";
@@ -211,5 +212,167 @@ test("a project ID that is no valid recipe ID still looks for a DevHub project",
   const f = fixture(async () => ({ code: 0, stdout: "", stderr: "" }));
   try {
     await expect(f.environments.create({ project: "my_app", feature: "checkout" })).rejects.toThrow("No recipe or DevHub project named my_app");
+  } finally { f.close(); }
+});
+
+function serviceInventory(services: string[]) {
+  return { fingerprint: "", services, volumes: [], networks: [], images: [], serviceImages: {} };
+}
+
+test.each([
+  { staged: true, crash: false, expected: ["runner", "migrate", "seed", "all"] },
+  { staged: false, crash: false, expected: ["all", "migrate", "seed"] },
+  { staged: true, crash: true, expected: ["runner", "migrate", "seed", "all"] },
+])("service startup staged=$staged crash=$crash", async ({ staged, crash, expected }) => {
+  const events: string[] = [];
+  let running: string[] = [];
+  const f = fixture(async (argv) => {
+    const [command, action] = argv.slice(4);
+    let stdout = "";
+    if (command === "info") stdout = f.stateDir;
+    if (command === "compose" && argv.includes("up")) {
+      const first = argv.includes("--no-deps");
+      expect(argv.includes("--wait")).toBe(first);
+      running = first ? ["runner"] : ["runner", "worker"];
+      events.push(first ? argv.at(-1)! : "all");
+    }
+    if (command === "ps") stdout = running.join("\n");
+    if (command === "container" && action === "inspect") stdout = running.map((service) =>
+      [service, "/" + service, service, crash && service === "worker" ? "exited" : "running", "", "sha256:image", id, composeProject].join("\t")).join("\n");
+    if (command === "exec") events.push(argv.at(-1)!);
+    return { code: 0, stdout, stderr: "" };
+  }, { configuration: serviceInventory(["runner", "worker"]) });
+  const min = process.env.DEVHUB_FEATURE_MIN_FREE_MIB;
+  try {
+    process.env.DEVHUB_FEATURE_MIN_FREE_MIB = "1";
+    mkdirSync(f.entry.worktreeRoot);
+    const model = join(f.stateDir, "feature-environments", id);
+    mkdirSync(model, { recursive: true });
+    writeFileSync(join(model, "compose.json"), JSON.stringify({ services: { runner: {}, worker: {} } }));
+    writeFileSync(join(model, "compose.paths.json"), JSON.stringify({ secretFiles: [] }));
+    f.entry.recipe.steps = (["migrate", "seed"] as const).map((phase) => ({ id: phase, phase, service: "runner", argv: [phase] }));
+    if (staged) f.entry.recipe.bootstrapServices = ["runner"];
+    f.catalog.putRecord("feature_environments", id, f.entry);
+    const result = await f.environments.start(id);
+    expect(events).toEqual([...expected]);
+    if (crash) {
+      expect(result.operation?.error).toMatchObject({ code: "service_exited" });
+      expect(result.operation?.error?.message).toContain("worker");
+    } else {
+      expect(result.observed).toBe("ready");
+      expect((await f.environments.start(id)).observed).toBe("ready");
+      expect(events.filter((event) => event === "seed")).toHaveLength(1);
+    }
+  } finally {
+    if (min === undefined) delete process.env.DEVHUB_FEATURE_MIN_FREE_MIB;
+    else process.env.DEVHUB_FEATURE_MIN_FREE_MIB = min;
+    f.close();
+  }
+});
+
+test("proxy reload failure still stops feature containers and remains visible to the caller", async () => {
+  let stopped = false;
+  const f = fixture(async (argv) => {
+    const [command, action] = argv.slice(4);
+    let stdout = "";
+    if (command === "inspect") stdout = "running\t" + join(f.stateDir, "..", "infra", "data", "caddy");
+    if (command === "exec" && action === "infra-caddy") return { code: 1, stdout, stderr: "declined" };
+    if (command === "ps") stdout = "c1";
+    if (command === "container") stdout = ["c1", "/api", "api", stopped ? "exited" : "running", "", "sha256:image", id, composeProject].join("\t");
+    if (command === "stop") stopped = true;
+    return { code: 0, stdout, stderr: "" };
+  }, { configuration: serviceInventory(["api"]) });
+  try {
+    const sites = join(f.stateDir, "..", "infra", "data", "caddy", "sites");
+    mkdirSync(sites, { recursive: true });
+    writeFileSync(join(sites, id + ".caddy"), "");
+    f.entry.recipe.previewDomain = "dev.example";
+    f.catalog.putRecord("feature_environments", id, f.entry);
+    expect((await f.environments.stop(id)).operation).toMatchObject({ state: "failed", error: { code: "proxy_reload" } });
+    expect(stopped).toBe(true);
+  } finally { f.close(); }
+});
+
+test("operator resume completes worktree removal after a purge interrupted before the final Git step", async () => {
+  const volume = "devhub-vol-" + "a".repeat(24);
+  let snapshot: unknown, purges = 0;
+  const f = fixture(async (argv, options) => {
+    if (argv[0] === "git") {
+      if (purges && !snapshot && argv.includes("remove")) {
+        snapshot = f.catalog.getRecord("feature_environments", id);
+        throw new Error("simulated termination before Git removed the checkout");
+      }
+      return execCommand(argv, options);
+    }
+    const [command, action] = argv.slice(4);
+    let stdout = "";
+    if (command === "volume" && action === "ls" && !purges) stdout = volume;
+    if (command === "volume" && action === "inspect") stdout = id + "\t" + composeProject;
+    if (command === "volume" && action === "rm") purges++;
+    return { code: 0, stdout, stderr: "" };
+  }, { configuration: { ...serviceInventory([]), volumes: [volume] } });
+  try {
+    const source = join(f.stateDir, "..", "repo"), path = join(f.entry.worktreeRoot, id, "app");
+    mkdirSync(source);
+    f.catalog.addRoot(source);
+    const git = (...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", ...args], { cwd: source });
+      if (r.exitCode) throw new Error("fixture Git setup failed");
+      return r.stdout.toString().trim();
+    };
+    git("init", "--initial-branch=main");
+    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "base");
+    git("worktree", "add", "-b", "trial", path);
+    const repo = { name: "app", path, source, ref: "HEAD", sha: git("rev-parse", "HEAD"), branch: "trial", attach: false, prepared: true };
+    f.catalog.putRecord("feature_environments", id, { ...f.entry, repos: [repo] });
+    expect((await f.environments.destroy(id, { removeWorktrees: true, purgeData: true })).operation?.state).toBe("failed");
+    expect(snapshot).toMatchObject({ pendingDestroy: { removeWorktrees: true, purgeData: true } });
+    f.catalog.putRecord("feature_environments", id, snapshot);
+    expect((await f.environments.status(id)).operation?.state).toBe("interrupted");
+    await expect(f.environments.resume(id)).rejects.toMatchObject({ code: "not_resumable" });
+    expect(existsSync(path)).toBe(true);
+    const result = await f.environments.resume(id, undefined, { allowDestroy: true });
+    expect(result).toMatchObject({ observed: "destroyed", operation: { state: "succeeded" } });
+    expect(purges).toBe(1);
+    expect(existsSync(path)).toBe(false);
+    expect(git("rev-parse", "trial")).toBe(repo.sha);
+  } finally { f.close(); }
+});
+
+test("idle eligibility uses the configured interval, polling leaves it unchanged and a busy feature is skipped", async () => {
+  let timer = "inactive";
+  const f = fixture(async (argv) => {
+    if (argv[0] !== "systemctl") throw new Error("Unexpected runtime access");
+    return { code: timer === "active" ? 0 : 3, stdout: timer, stderr: "" };
+  }, { provider: "git", profile: "code" });
+  try {
+    const eligibleAt = "2026-01-01T00:30:00.000Z";
+    expect((await f.environments.status(id)).idle).toEqual({ eligibleAt, scheduler: "inactive" });
+    timer = "active";
+    expect((await f.environments.status(id)).idle).toEqual({ eligibleAt, scheduler: "timer" });
+    expect((await f.environments.logs(id))[0]?.service).toBe("operation");
+    expect(f.environments.list()[0]?.activeAt).toBe(activeAt);
+    const server = new Environments({ catalog: f.catalog, stateDir: f.stateDir, infraDir: join(f.stateDir, "..", "infra"),
+      run: async () => { throw new Error("no timer lookup from the server"); }, serverReconciles: true });
+    expect(server.list()[0]?.idle).toEqual({ eligibleAt, scheduler: "server" });
+    expect((await server.reconcile(Date.parse(eligibleAt) - 1))[0]?.desired).toBe("running");
+    await featureLock(join(f.stateDir, "feature-locks"), id, async () => {
+      expect((await server.reconcile(Date.parse(eligibleAt)))[0]?.desired).toBe("running");
+    });
+    const [stopped] = await server.reconcile(Date.parse(eligibleAt));
+    expect(stopped?.observed).toBe("stopped");
+    expect(stopped?.idle?.eligibleAt).toBeUndefined();
+    mkdirSync(f.entry.worktreeRoot);
+    const restarted = await server.start(id);
+    expect(restarted.observed).toBe("ready");
+    expect(Date.parse(restarted.idle!.eligibleAt!) - Date.parse(restarted.activeAt)).toBe(30 * 60_000);
+    expect(restarted.activeAt).not.toBe(activeAt);
+  } finally { f.close(); }
+});
+
+test("unknown timer state never promises a stop and the default eligibility is 24 hours", async () => {
+  const f = fixture(async () => { throw new Error("systemd unavailable"); }, { provider: "git", profile: "code", idleMinutes: 1440 });
+  try {
+    expect((await f.environments.status(id)).idle).toEqual({ scheduler: "unknown", eligibleAt: "2026-01-02T00:00:00.000Z" });
   } finally { f.close(); }
 });

@@ -9,16 +9,38 @@ import { resolveSelection } from "../operations/graph";
 import { redactOutput, redactText } from "../operations/logger";
 import { projectNetwork } from "../services";
 import { serveMcp } from "../mcp";
+import { handoff } from "../environments/profiles";
+import { MissionMachines } from "../environments/machine";
+import { runMachineCommand } from "./machine";
 
 export type CliOptions = { stateDir: string; infraDir: string; run: Executor };
 
-function stable(value: unknown): string {
+function sortedJson(sanitized: unknown): string {
   const sort = (item: unknown): unknown => {
     if (Array.isArray(item)) return item.map(sort);
     if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => [key, sort(child)]));
     return item;
   };
-  return JSON.stringify(sort(redactOutput(value)), null, 2);
+  return JSON.stringify(sort(sanitized), null, 2);
+}
+
+function stable(value: unknown): string { return sortedJson(redactOutput(value)); }
+
+/** A route label such as "auth" is a service name. Only publish its generated, credential-free HTTP origin. */
+function environmentOutput(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(environmentOutput);
+  const output = redactOutput(value);
+  if (!value || typeof value !== "object" || !output || typeof output !== "object") return output;
+  const source = ("preview" in value ? value.preview : value) as { urls?: Record<string, unknown> } | undefined;
+  const target = ("preview" in output ? output.preview : output) as { urls?: Record<string, unknown> } | undefined;
+  if (source?.urls && target?.urls) {
+    for (const [label, url] of Object.entries(source.urls)) {
+      if (typeof url === "string" && url.startsWith(`http://${label}-`) && /^http:\/\/[a-z][a-z0-9-]+-[a-f0-9]{8}(?:\.[a-z0-9-]+)+(?::[0-9]{1,5})?$/.test(url)) {
+        target.urls[label] = url;
+      }
+    }
+  }
+  return output;
 }
 
 function write(value: unknown, json: boolean, human?: string): void {
@@ -29,9 +51,9 @@ function write(value: unknown, json: boolean, human?: string): void {
 }
 
 function writeEnvironment(value: unknown, json: boolean, error?: { code: string; message: string }): void {
-  if (json) stdout.write(`${stable({ version: 1, ...(error ? { error } : { data: value }) })}\n`);
-  else if (error) stderr.write(`devhub: ${error.message}\n`);
-  else write(value, false);
+  if (error && !json) { stderr.write(`devhub: ${error.message}\n`); return; }
+  const data = error ? undefined : environmentOutput(value);
+  stdout.write(`${sortedJson(json ? { version: 1, ...(error ? { error: redactOutput(error) } : { data }) } : data)}\n`);
 }
 
 function safeError(error: unknown): string {
@@ -215,6 +237,11 @@ export async function runCli(argv: string[], services: AppServices, options: Cli
       if (!environments) { writeEnvironment(undefined, command.json, { code: "environments_unavailable", message: "Feature environments are unavailable" }); return 1; }
       try {
         let result: unknown;
+        const unsupported = (): never => { throw new DevHubError("Update the DevHub host to use this mission command", "unsupported", 400); };
+        if ("id" in command && command.id === "@here" && command.action !== "bind") {
+          if (!environments.locate) return unsupported();
+          command.id = (await environments.locate({ here: process.cwd() })).id;
+        }
         switch (command.action) {
           case "list": result = environments.list(); break;
           case "recipes": result = environments.recipes(); break;
@@ -225,7 +252,30 @@ export async function runCli(argv: string[], services: AppServices, options: Cli
           case "doctor": result = await environments.doctor(); break;
           case "reconcile": result = await environments.reconcile(); break;
           case "timer-install": result = await environments.installTimer(); break;
-          case "create": result = await environments.create({ project: command.project, feature: command.feature, ...(Object.keys(command.refs).length ? { refs: command.refs } : {}), ...(Object.keys(command.branches).length ? { branches: command.branches } : {}), ...(command.idempotencyKey ? { idempotencyKey: command.idempotencyKey } : {}), build: command.build }); break;
+          case "machine":
+            result = await runMachineCommand(command.machine, new MissionMachines({ catalog: services.catalog, run: options.run, stateDir: options.stateDir }));
+            break;
+          case "adopt":
+            if (!environments.adopt) return unsupported();
+            result = await environments.adopt(command.project, { apply: command.apply, corrections: command.corrections });
+            break;
+          case "handoff":
+            if (!command.id && !environments.locate) return unsupported();
+            result = handoff(command.id ? await environments.status(command.id) : await environments.locate!({ here: command.here, project: command.project, mission: command.mission }));
+            break;
+          case "create": case "plan": case "attach": case "integrate": {
+            const { command: _command, action, json: _json, project, refs, branches, idempotencyKey, ...fields } = command;
+            if (!environments.plan && (action !== "create" || fields.mission || fields.newBranch || fields.profile || fields.allowNative || fields.copyDatabase)) return unsupported();
+            const selected = project || (environments.identify ? await environments.identify(process.cwd()) : unsupported());
+            const request = { ...fields, project: selected, ...(refs && Object.keys(refs).length ? { refs } : {}),
+              ...(branches && Object.keys(branches).length ? { branches } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) };
+            result = action === "plan" ? await environments.plan!(request) : await environments.create(request);
+            break;
+          }
+          case "resume":
+            if (!environments.resume) return unsupported();
+            result = await environments.resume(command.id, command.retryStep, { allowDestroy: true });
+            break;
           case "status": result = await environments.status(command.id); break;
           case "start": result = await environments.start(command.id, command.build, command.retryStep); break;
           case "stop": result = await environments.stop(command.id); break;
@@ -260,7 +310,7 @@ export async function runCli(argv: string[], services: AppServices, options: Cli
       write(result, command.json, [...result.sites.map((site) => `http://${site.host} -> ${site.upstream}`), result.reloaded ? "Caddy reloaded" : "Caddy is not running: devhub up --with proxy"].join("\n"));
       return 0;
     }
-    if (command.command === "mcp") return await serveMcp(services);
+    if (command.command === "mcp") return await serveMcp(services, command.scope);
     if (command.command === "root") {
       if (command.action === "list") write(services.catalog.listRoots(), command.json);
       else if (command.action === "add") write(services.catalog.addRoot(command.path, command.label), command.json, "Root approved");

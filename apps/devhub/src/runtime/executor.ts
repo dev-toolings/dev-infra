@@ -13,6 +13,8 @@ const trustedGitEnvironment = new Map([
   ["GIT_ATTR_NOSYSTEM", "1"],
   ["GIT_EDITOR", "true"],
   ["GIT_SEQUENCE_EDITOR", "true"],
+  ["GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z"],
+  ["GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z"],
 ]);
 
 // Children run in their own process groups, so nothing but this set reaches them at shutdown.

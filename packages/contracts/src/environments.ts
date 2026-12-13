@@ -1,3 +1,14 @@
+export type MissionProfile = "code" | "tests" | "application";
+export type DataService = "postgres" | "redis" | "rabbitmq" | "meilisearch" | "mailpit";
+export interface NativeService {
+  service: string;
+  repository: string;
+  cwd?: string;
+  argv: string[];
+  portVariable?: string;
+  healthPath?: string;
+}
+
 export interface Recipe {
   version: 1;
   repositories: Record<string, { path: string; ref: string }>;
@@ -9,7 +20,19 @@ export interface Recipe {
     vars: Record<string, string>;
     secretFiles: Record<string, string>;
   };
-  routes: { path: string; service: string; port: number; healthPath?: string }[];
+  routes: { path: string; service: string; port: number; healthPath?: string; host?: string }[];
+  /** Services launched before bootstrap. The other services start after migrations. */
+  bootstrapServices?: string[];
+  /** Explicit Compose service selection for a test-only mission. */
+  testServices?: string[];
+  /** Private, versioned data images. Keys are also the service names. */
+  data?: Partial<Record<DataService, string>>;
+  dataClients?: string[];
+  /** Service to environment variable to route host label. */
+  origins?: Record<string, Record<string, string>>;
+  native?: NativeService[];
+  /** Explicit host-to-container callback exceptions for trusted projects. */
+  hostAccess?: string[];
   steps: {
     id: string;
     phase: "install" | "migrate" | "seed" | "check" | "test";
@@ -22,10 +45,10 @@ export interface Recipe {
   shared: { networks: string[]; volumes: string[] };
   /** shared may use approved external resources; dedicated refuses them; hardened also drops privileges and Internet access. */
   isolation: "shared" | "dedicated" | "hardened";
-  /** hardened only: capabilities kept per service, and services that keep Internet access. */
+  /** Hardened services can keep selected capabilities. Dedicated and hardened services can opt into Internet access. */
   capabilities: Record<string, string[]>;
   internet: string[];
-  resources: { cpus: number; memoryMiB: number };
+  resources: { cpus: number; memoryMiB: number; pids?: number; budget?: { cpus: number; memoryMiB: number } };
   idleMinutes: number;
   localFiles: { repository: string; source: string; target: string }[];
   previewDomain?: string;
@@ -40,6 +63,17 @@ export interface CreateEnvironment {
   feature: string;
   refs?: Record<string, string>;
   branches?: Record<string, string>;
+  newBranch?: string;
+  /** Trusted operator explicitly allowed the recipe to start host processes. */
+  allowNative?: boolean;
+  /** The operator chose the original managed project network and a private copy of its PostgreSQL database. */
+  copyDatabase?: boolean;
+  mission?: string;
+  profile?: MissionProfile;
+  /** Local operator only. A "*" entry matches the current checkout to the recipe. */
+  worktrees?: Record<string, string>;
+  /** Ordered refs per repository to combine with its base. */
+  integrate?: Record<string, string[]>;
   idempotencyKey?: string;
   build?: boolean;
 }
@@ -49,6 +83,10 @@ export type Observed = "creating" | "starting" | "ready" | "degraded" | "error" 
 export interface EnvironmentRepo {
   name: string; source: string; path: string; ref: string; sha: string;
   branch: string; attach: boolean; prepared: boolean; removed?: boolean;
+  external?: boolean;
+  dirty?: boolean;
+  head?: string;
+  inputs?: { ref: string; sha: string }[];
 }
 export interface EnvironmentOperation {
   id: string;
@@ -70,10 +108,18 @@ export interface Preview {
   port: number;
   tunnel: { remoteHost: "127.0.0.1"; remotePort: number };
   domainUrl?: string;
+  /** Stable browser origins by route host label. */
+  urls?: Record<string, string>;
 }
 export interface Environment {
   id: string; project: string; feature: string; slug: string; composeProject: string;
-  provider: "docker-compose"; host: string;
+  provider: "docker-compose" | "git"; host: string;
+  mission?: string;
+  profile?: MissionProfile;
+  nativePorts?: Record<string, number>;
+  nativeBinds?: Record<string, string>;
+  idle?: { eligibleAt?: string; scheduler: "server" | "timer" | "inactive" | "unknown" };
+  lastCheck?: { state: "succeeded" | "failed"; at: string; step: string; code?: string };
   repos: EnvironmentRepo[];
   desired: "running" | "stopped" | "destroyed";
   observed: Observed;
@@ -91,6 +137,21 @@ export interface Environment {
   database?: string;
 }
 
+export interface EnvironmentPlan {
+  project: string; feature: string; mission?: string; profile: MissionProfile;
+  repos: Pick<EnvironmentRepo, "name" | "source" | "ref" | "sha" | "branch" | "external" | "dirty" | "inputs">[];
+  services: string[]; data: string[]; routes: Recipe["routes"]; resources: Recipe["resources"];
+  isolation: Recipe["isolation"];
+  internet?: string[]; dataImages?: Recipe["data"]; nativeServices?: string[];
+  databaseMode?: "private" | "copy";
+}
+export interface AdoptionPreview {
+  project: string;
+  applied: boolean;
+  evidence: string[];
+  unresolved: string[];
+  recipe?: Partial<Recipe>;
+}
 export interface EnvironmentsPort {
   recipes(): { id: string }[];
   bindRecipe?(id: string, template: string, repositories: Record<string, string>, apply: boolean): Promise<{
@@ -99,6 +160,11 @@ export interface EnvironmentsPort {
     services: string[]; routes: Recipe["routes"]; steps: Pick<Recipe["steps"][number], "id" | "phase" | "service">[];
   }>;
   create(input: CreateEnvironment): Promise<Environment>;
+  resume?(id: string, retryStep?: string, options?: { allowDestroy?: boolean }): Promise<Environment>;
+  plan?(input: CreateEnvironment): Promise<EnvironmentPlan>;
+  identify?(here: string): Promise<string>;
+  locate?(selector: { project?: string; mission?: string; here?: string }): Promise<Environment>;
+  adopt?(project: string, options: { apply: boolean; corrections?: string }): Promise<AdoptionPreview>;
   list(): Environment[];
   status(id: string): Promise<Environment>;
   start(id: string, build?: boolean, retryStep?: string): Promise<Environment>;

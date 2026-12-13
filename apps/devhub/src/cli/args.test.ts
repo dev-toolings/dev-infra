@@ -235,7 +235,11 @@ test("exec, proxy and mcp commands parse", () => {
   expect(parseCliArgs(["exec", "shop", "--", "bun test && bun run lint"])).toMatchObject({ shell: "bun test && bun run lint" });
   expect(() => parseCliArgs(["exec", "shop", "bun"])).toThrow("devhub exec PROJECT");
   expect(parseCliArgs(["proxy", "sync"])).toEqual({ command: "proxy", action: "sync", json: false });
-  expect(parseCliArgs(["mcp"])).toEqual({ command: "mcp" });
+  expect(() => parseCliArgs(["mcp"])).toThrow("--project");
+  expect(parseCliArgs(["mcp", "--operator"])).toEqual({ command: "mcp", scope: { operator: true } });
+  expect(parseCliArgs(["mcp", "--project", "demo", "--mission", "T-1"])).toEqual({ command: "mcp", scope: { project: "demo", mission: "T-1" } });
+  expect(() => parseCliArgs(["mcp", "--project", "demo"])).toThrow("--mission");
+  expect(() => parseCliArgs(["mcp", "--operator", "--mission", "T-1"])).toThrow("--project");
 });
 
 test("binding a recipe previews by default and maps each repository exactly once", () => {
@@ -263,4 +267,27 @@ test("environment CLI parses feature refs, attached branches, and bounded operat
   expect(parseCliArgs(["env", "create", "shop", "--feature", "checkout"])).toMatchObject({ project: "shop", feature: "checkout" });
   expect(() => parseCliArgs(["env", "exec", "ef-123", "api", "--timeout", "0", "--", "echo", "x"])).toThrow("between 1 and 600");
   expect(() => parseCliArgs(["env", "create", "shop", "checkout", "--ref", "invalid"])).toThrow("NAME=VALUE");
+});
+
+test("mission commands parse without sending selectors to test programs", () => {
+  expect(parseCliArgs(["env", "attach", "--here", "--mission", "T-72"])).toMatchObject({
+    action: "attach", project: "", mission: "T-72", feature: "T-72", profile: "code", worktrees: { "*": process.cwd() },
+  });
+  expect(parseCliArgs(["env", "handoff", "--project", "demo", "--mission", "T-72"])).toMatchObject({ action: "handoff", project: "demo", mission: "T-72" });
+  expect(parseCliArgs(["env", "status", "--here"])).toMatchObject({ id: "@here" });
+  expect(parseCliArgs(["env", "exec", "--here", "--service", "api", "--", "check", "--here", "--help"])).toMatchObject({
+    id: "@here", service: "api", argv: ["check", "--here", "--help"],
+  });
+  expect(parseCliArgs(["env", "create", "shop", "--feature", "fix", "--base", "origin/main", "--new-branch", "fix/login"])).toMatchObject({
+    project: "shop", feature: "fix", newBranch: "fix/login", refs: { "*": "origin/main" },
+  });
+  expect(parseCliArgs(["env", "adopt", "demo", "--corrections", "services.json"])).toMatchObject({ apply: false, corrections: "services.json" });
+  expect(parseCliArgs(["env", "resume", "ef-demo", "--retry-step", "init"])).toMatchObject({ retryStep: "init" });
+  expect(parseCliArgs(["env", "integrate", "demo", "--mission", "trial", "--merge", "app=login", "--merge", "app=fix", "--ref", "web=menu"]))
+    .toMatchObject({ integrate: { app: ["login", "fix"] }, refs: { web: "menu" } });
+  expect(parseCliArgs(["env", "machine", "status", "ef-" + "0".repeat(32), "--json"])).toMatchObject({ action: "machine", json: true, machine: { action: "status" } });
+  for (const args of [["attach", "--here"], ["plan", "demo", "root", "--profile", "other"], ["create", "demo", "test", "--branch", "app=one", "--new-branch", "two"],
+    ["integrate", "demo", "trial"], ["handoff"], ["handoff", "id", "--here"], ["resume", "id", "--force"]]) {
+    expect(() => parseCliArgs(["env", ...args])).toThrow();
+  }
 });

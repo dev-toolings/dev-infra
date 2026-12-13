@@ -34,10 +34,17 @@ a project in Docker or native mode and starts it. See
 dev container, with its own database, network and port. See
 [docs/devhub.md](docs/devhub.md#import-a-hono-project).
 
+Already working in a Git worktree? Approve its parent with `devhub root add PATH`.
+From the checkout, run `devhub env attach --here --mission TASK-42`. It keeps
+your edits and starts no services. `devhub env handoff --here` reports the
+checkout, its revision, the last check and any active preview URLs.
+[Agent missions](docs/agent-missions.md) explains how to reconnect an agent
+with `devhub mcp --project PROJECT --mission TASK-42`.
+
 `devhub env bind ID TEMPLATE --repo NAME=PATH` previews a portable recipe for
 approved local checkouts. Add `--apply` to save it outside the project.
 `devhub env create PROJECT --feature NAME` starts a feature environment from a
-versioned recipe. A feature owns its Git worktrees, Compose project and data.
+versioned recipe. Use `--profile code`, `tests` or `application` to select the runtime.
 Reuse the same idempotency key to recover the environment ID and state after
 an interrupted create. The CLI, loopback API and panel expose lifecycle actions. See the
 [Ubuntu setup, preview and Escape API guide](docs/feature-environments.md).
@@ -155,6 +162,8 @@ make install
 export PATH="$HOME/.local/bin:$PATH"
 make check-install
 devhub env bind --help
+devhub env attach --help
+devhub mcp --help
 ```
 
 From a checkout containing this feature, start at `make install`. The check
@@ -246,10 +255,13 @@ devhub db create myapp  # create a PostgreSQL database + role
 | `devhub import <path> [--apply]` | Run a Hono project in an isolated dev container |
 | `devhub project discover\|add\|list\|show\|remove` | Detect and register projects in place |
 | `devhub project start\|stop\|restart\|check\|status\|logs <id>` | Project lifecycle, status and merged logs |
-| `devhub env create\|list\|status\|start\|stop\|destroy` | Feature environments: from a recipe, or from a DevHub project with a copy of its database |
+| `devhub env plan\|attach\|handoff` | [Use existing Git worktrees](docs/feature-environments.md#agent-worktrees) and recover a mission |
+| `devhub env create\|integrate\|list\|status\|start\|resume\|stop\|destroy` | Create or combine revisions, inspect and recover a mission |
+| `devhub env bind\|adopt` | Preview a recipe or a registered application. Save with `--apply` |
+| `devhub env machine` | [Plan and manage a disposable VM](docs/mission-vm.md) using the operator's pvecli context |
 | `devhub exec <project> [--timeout S] -- <command>` | Run a command in the app container of a Docker project |
 | `devhub proxy sync` | Write the Caddy sites of every project and reload Caddy |
-| `devhub mcp` | MCP server on stdio for coding agents: projects, features, logs, exec |
+| `devhub mcp --project PROJECT --mission ID` | Limit agent tools to one assignment. Use `devhub mcp --operator` for project administration |
 | `devhub maintenance inventory\|scan\|scans\|changes\|preview\|apply\|validate\|activate` | Docker inventory, image scans and remediation |
 | `devhub serve [--port 8040] [--dev \| --dev-origin URL]` / `devhub pair` | Loopback control panel API and one-time pairing code; `--dev` also starts the Vite panel on 5175 (reused if already running) |
 
@@ -261,7 +273,11 @@ make stop                        # stop all, keep volumes
 make ps                          # status
 make doctor                      # diagnostics
 make pair                        # one-time pairing code for the panel
+make mission-check               # isolated Git, MCP and Compose configuration checks
 ```
+
+For a live acceptance run on an approved, disposable host, see the
+[parallel mission exercise](docs/mission-acceptance.md).
 
 ## Database Management
 

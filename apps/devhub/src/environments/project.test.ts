@@ -131,3 +131,27 @@ test("Compose durations of a health check start period are read in seconds", () 
   expect([composeSeconds("300s"), composeSeconds("5m"), composeSeconds("1m30s"), composeSeconds("1h"), composeSeconds("1500ms")]).toEqual([300, 300, 90, 3600, 1.5]);
   expect([composeSeconds(undefined), composeSeconds("5 minutes"), composeSeconds("10")]).toEqual([0, 0, 0]);
 });
+
+test("managed mission preparation starts with private data and never connects or copies the project database", async () => {
+  const f = fixture();
+  const project = f.options.catalog.getProject("demo");
+  project.components[0]!.compose!.managed!.infra = ["infra-postgres", "infra-redis-8", "infra-mailpit", "infra-meilisearch", "infra-rabbitmq"];
+  mkdirSync(f.options.infraDir, { recursive: true });
+  writeFileSync(join(f.options.infraDir, "compose.yml"), [
+    "services:", "  postgres:", "    image: postgres:17-alpine", "  mailpit:", "    image: axllent/mailpit:v1.30.7",
+    "  meilisearch:", "    image: ${MEILI_IMAGE:-getmeili/meilisearch:v1.48}", "  rabbitmq:", "    image: rabbitmq:4-management-alpine",
+  ].join("\n"));
+  f.entry.recipe = projectRecipe(project, f.options.stateDir, f.options.infraDir);
+  expect(f.entry.recipe).toMatchObject({
+    isolation: "dedicated", shared: { networks: [], volumes: [] }, internet: ["app"],
+    data: { postgres: "postgres:17-alpine", redis: "redis:8-alpine", mailpit: "axllent/mailpit:v1.30.7",
+      meilisearch: "getmeili/meilisearch:v1.48", rabbitmq: "rabbitmq:4-management-alpine" },
+  });
+  await prepareProject(f.options, f.entry, f.source, () => {});
+  expect(f.commands).toEqual([]);
+  expect(f.entry.database).toBeUndefined();
+  const env = readFileSync(join(f.source, "app.env"), "utf8");
+  expect(env.includes("parent-pass") || env.includes("infra-postgres") || env.includes("DATABASE_URL")).toBe(false);
+  expect(parse(readFileSync(join(f.source, "compose.yml"), "utf8")).networks).toEqual({ default: {} });
+  expect(readFileSync(join(f.imported, "app.env"), "utf8").includes("infra-postgres")).toBe(true);
+});

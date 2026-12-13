@@ -37,7 +37,7 @@ export interface ManagerModules {
   Creator: new (options: {catalog:CatalogPort;discovery:DiscoveryPort;imports:ImportPort;operations:OperationsPort;services:SharedServicesPort;run:Executor;infraDir:string}) => CreatePort;
   Versions: new (options: {run:Executor;stateDir:string;infraDir:string}) => VersionsPort;
 }
-export function composeServices(modules: ManagerModules, executor: Executor, stateDir: string, infraDir: string, reservedPorts = CONTROLLER_PORTS): AppServices {
+export function composeServices(modules: ManagerModules, executor: Executor, stateDir: string, infraDir: string, reservedPorts = CONTROLLER_PORTS, serverReconciles = false): AppServices {
   const run = guardExecutor(executor);
   const catalog = new modules.Catalog({ stateDir, infraDir, reservedPorts: [...new Set([...CONTROLLER_PORTS, ...reservedPorts])] });
   const runtime = new modules.Runtime({ run, stateDir, assertAllowedPath: catalog.assertAllowedPath.bind(catalog) });
@@ -49,13 +49,13 @@ export function composeServices(modules: ManagerModules, executor: Executor, sta
   const create = new modules.Creator({ catalog, discovery, imports, operations, services: shared, run, infraDir });
   const versions = new modules.Versions({ run, stateDir, infraDir });
   const projects = new ProjectTools({ catalog, run, stateDir, infraDir });
-  const environments = new Environments({ catalog, run, stateDir, infraDir });
+  const environments = new Environments({ catalog, run, stateDir, infraDir, serverReconciles });
   return { catalog, discovery, operations, maintenance, imports, create, versions, projects, environments };
 }
-export async function services(stateDir = stateDirectory(), reservedPorts = CONTROLLER_PORTS): Promise<AppServices> {
+export async function services(stateDir = stateDirectory(), reservedPorts = CONTROLLER_PORTS, serverReconciles = false): Promise<AppServices> {
   const [catalogModule, discoveryModule, runtimeModule, operationsModule, securityModule, importsModule, createModule, versionsModule] = await Promise.all(["catalog", "discovery", "runtime", "operations", "security", "imports", "create", "versions"].map(moduleAt));
   const { execCommand } = await import("./runtime/" + "executor.ts") as { execCommand: Executor };
-  return composeServices({ Catalog: catalogModule.Catalog, Runtime: runtimeModule.Runtime, Discovery: discoveryModule.Discovery, Operations: operationsModule.Operations, Maintenance: securityModule.Maintenance, Imports: importsModule.Imports, Creator: createModule.Creator, Versions: versionsModule.Versions }, execCommand, stateDir, CHECKOUT_DIR, reservedPorts);
+  return composeServices({ Catalog: catalogModule.Catalog, Runtime: runtimeModule.Runtime, Discovery: discoveryModule.Discovery, Operations: operationsModule.Operations, Maintenance: securityModule.Maintenance, Imports: importsModule.Imports, Creator: createModule.Creator, Versions: versionsModule.Versions }, execCommand, stateDir, CHECKOUT_DIR, reservedPorts, serverReconciles);
 }
 
 export function parseServeOptions(argv: string[]): { port: number; devOrigin?: string } {
@@ -202,7 +202,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     void terminateChildren().finally(() => process.exit(code));
   });
   const reservedPorts = [...CONTROLLER_PORTS, serveOptions?.port ?? DEFAULT_PORT, ...(serveOptions?.devOrigin ? [Number(new URL(serveOptions.devOrigin).port || 80)] : [])];
-  const appServices = await services(stateDir, reservedPorts);
+  const appServices = await services(stateDir, reservedPorts, !!serveOptions);
   if (argv[0] === "serve") {
     const { port, devOrigin } = serveOptions!;
     // A loopback dev origin is trusted under both names so http://localhost and http://127.0.0.1 behave the same.
