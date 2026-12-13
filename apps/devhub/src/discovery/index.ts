@@ -3,17 +3,16 @@ import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readF
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CHECKOUT_DIR } from "../paths";
-import { parseDocument } from "yaml";
 import { DevHubError, type CatalogPort, type Component, type Detection, type DiscoveryPort, type Executor, type PlannedFile, type Preset, type Project, type ProjectInput, type SetupInput, type SetupPlan } from "@devhub/contracts";
+import { COMPOSE_NAMES, SERVICE_NAME, composeFile, composeYaml, containerPorts, makeComposeFiles, plain, publishedPorts, readBounded, regular, within, type PortLink, type PublishedPort } from "./compose";
 import { classifyManifests, parseMakeTargets } from "./manifests";
 import { envFileKeys } from "../guard";
 
 const PLAN_NS = "discovery-plans";
 const PLAN_LIMIT = 100;
 const PLAN_TTL_MS = 60 * 60_000;
-const FILE_LIMIT = 1024 * 1024;
 const SKIP = new Set([".git", ".hg", ".svn", ".idea", ".vscode", "node_modules", "vendor", "build", "dist", "target", "coverage", ".next", ".cache", ".venv"]);
-const COMPOSE_NAMES = ["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"];
+const MAKE_NAMES = ["GNUmakefile", "makefile", "Makefile"];
 const PRESETS: Preset[] = [
   { id: "symfony-docker", name: "Symfony in Docker", description: "Adopt a detected Symfony project and its existing Docker configuration." },
   { id: "laravel-docker", name: "Laravel in Docker", description: "Adopt a detected Laravel project and its existing Docker configuration." },
@@ -24,39 +23,17 @@ const PRESETS: Preset[] = [
 ];
 type Snapshot = { path: string; hash: string };
 type StoredPlan = { plan: SetupPlan; snapshots: Snapshot[]; inputsHash: string; state: "ready" | "running" | "complete" | "failed"; owner?: string; claimToken?: string; project?: Project };
-type ComposeData = { files: string[]; services: string[]; projectName?: string; profiles: string[] };
+type ComposeData = { files: string[]; services: string[]; profiles: string[]; ports: PublishedPort[] };
+type ContainerEvidence = { labels: Record<string, unknown>; ports: PublishedPort[] };
+type ProjectMetadata = { stacks: string[]; compose?: ComposeData; makeTargets: string[]; components: Component[]; evidence: string[]; warnings: string[] };
+export type DiscoveryEvidence = Detection & { evidence: string[]; portLinks: PortLink[] };
 type ScanContext = { entries: number; warnings: string[]; detections: Detection[]; depth: number };
 
 function fail(message: string, code = "invalid", status = 400): never { throw new DevHubError(message, code, status); }
 function hash(value: string): string { return createHash("sha256").update(value).digest("hex"); }
-function within(path: string, root: string): boolean { const rel = relative(root, path); return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)); }
 function safeError(error: unknown): string { return error instanceof DevHubError ? error.message : "Metadata could not be read safely"; }
-function regular(path: string): boolean { try { return lstatSync(path).isFile(); } catch { return false; } }
-function readBounded(path: string): string {
-  const st = lstatSync(path);
-  if (!st.isFile() || st.isSymbolicLink() || st.size > FILE_LIMIT) fail("Metadata file is not a bounded regular file", "invalid", 400);
-  return readFileSync(path, "utf8");
-}
 function safeName(value: string): string { return value.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "project"; }
 function parseJson(text: string): unknown { try { return JSON.parse(text); } catch { return undefined; } }
-function plain(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null); }
-function yamlData(text: string): Record<string, unknown> {
-  const doc = parseDocument(text, { uniqueKeys: true, prettyErrors: false });
-  if (doc.errors.length || doc.warnings.length) fail("Compose metadata contains unsupported YAML", "invalid", 400);
-  const value: unknown = doc.toJS({ maxAliasCount: 0 });
-  let count = 0;
-  const walk = (node: unknown, depth: number, seen: Set<object>) => {
-    if (depth > 32 || ++count > 20000) fail("Compose metadata exceeds safe structural limits", "invalid", 400);
-    if (!node || typeof node !== "object") return;
-    if (seen.has(node)) fail("Compose metadata contains a cyclic structure", "invalid", 400);
-    seen.add(node);
-    for (const key of Object.keys(node)) walk((node as Record<string, unknown>)[key], depth + 1, seen);
-    seen.delete(node);
-  };
-  walk(value, 0, new Set());
-  if (!plain(value)) fail("Compose metadata must be a YAML mapping", "invalid", 400);
-  return value;
-}
 // Same rule as NEW_ID in src/catalog/index.ts: refused at the preview, not only at --apply.
 function validProjectId(id: string): boolean { return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id); }
 function portFromUrl(value: string | undefined): number | undefined {
@@ -103,22 +80,27 @@ async function runReadOnly(run: Executor, argv: string[], cwd?: string) {
   validateCommand(argv);
   return run(argv, { cwd, timeoutMs: 5000, maxOutputBytes: 1024 * 1024 });
 }
-function composeFilesAt(dir: string): string[] { return COMPOSE_NAMES.filter((name) => regular(join(dir, name))).map((name) => join(dir, name)); }
-function parseCompose(dir: string): ComposeData | undefined {
-  const files = composeFilesAt(dir); if (!files.length) return undefined;
+function composeFilesAt(dir: string): string[] {
+  return COMPOSE_NAMES.flatMap((name) => composeFile(dir, name) ?? []);
+}
+function parseCompose(dir: string, files: string[], readControls: boolean): ComposeData | undefined {
+  if (!files.length) return undefined;
+  if (readControls) parseEnvControls(join(dir, ".env"));
   const services: string[] = []; const profiles = new Set<string>();
+  const ports: PublishedPort[] = [];
   for (const file of files) {
-    parseEnvControls(join(dir, ".env"));
-    const data = yamlData(readBounded(file));
-    if (!plain(data.services)) fail("Compose services metadata is missing or invalid", "invalid", 400);
+    const data = composeYaml(readBounded(file));
+    if (data.services === undefined) continue;
+    if (!plain(data.services)) fail("Compose services metadata is invalid", "invalid", 400);
     for (const [name, raw] of Object.entries(data.services)) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(name) || !plain(raw)) continue;
+      if (!SERVICE_NAME.test(name) || !plain(raw)) continue;
       if (!services.includes(name)) services.push(name);
-      if (Array.isArray(raw.profiles)) for (const profile of raw.profiles) if (typeof profile === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(profile)) profiles.add(profile);
+      if (Array.isArray(raw.profiles)) for (const profile of raw.profiles) if (typeof profile === "string" && SERVICE_NAME.test(profile)) profiles.add(profile);
+      ports.push(...publishedPorts(name, raw.ports));
     }
   }
   if (!services.length) fail("Compose defines no supported services", "invalid", 400);
-  return { files, services, profiles: [...profiles].sort() };
+  return { files, services, profiles: [...profiles].sort(), ports };
 }
 function gitKind(dir: string): Detection["git"] {
   const dot = join(dir, ".git");
@@ -148,7 +130,7 @@ function candidateDirectories(root: string, depth: number, ctx: ScanContext): st
       if (isProtected(child)) continue;
       if (level < depth) visit(child, level + 1);
     }
-    if (found.length < 100 && (gitKind(dir) !== "none" || ["package.json", "composer.json", "pyproject.toml", "go.mod"].some((f) => regular(join(dir, f))) || composeFilesAt(dir).length)) found.push(dir);
+    if (found.length < 100 && (gitKind(dir) !== "none" || ["package.json", "composer.json", "pyproject.toml", "go.mod", ...MAKE_NAMES].some((f) => regular(join(dir, f))) || composeFilesAt(dir).length)) found.push(dir);
   };
   visit(root, 0);
   if (found.length === 100) ctx.warnings.push("Scan stopped at 100 project detections");
@@ -161,28 +143,111 @@ function isProtected(path: string): boolean {
   const target = resolve(path);
   return candidates.some((candidate) => { const protectedPath = resolve(candidate); return target === protectedPath || within(target, protectedPath); });
 }
-function projectMetadata(dir: string): { stacks: string[]; compose?: ComposeData; makeTargets: string[]; components: Component[] } {
+function projectMetadata(dir: string, labeled: string[][] = [], readControls = true): ProjectMetadata {
   let pkg: unknown, composer: unknown;
   if (regular(join(dir, "package.json"))) pkg = parseJson(readBounded(join(dir, "package.json")));
   if (regular(join(dir, "composer.json"))) composer = parseJson(readBounded(join(dir, "composer.json")));
   const stacks = classifyManifests(pkg, composer);
   for (const file of ["pyproject.toml", "go.mod"]) if (regular(join(dir, file))) stacks.push(file === "go.mod" ? "go" : "python");
-  const compose = parseCompose(dir);
-  let makeTargets: string[] = [];
-  for (const name of ["Makefile", "makefile", "GNUmakefile"]) if (regular(join(dir, name))) { const parsed = parseMakeTargets(readBounded(join(dir, name))); makeTargets = parsed.targets; break; }
+  const makeName = MAKE_NAMES.find((name) => regular(join(dir, name)));
+  const make = makeName ? readBounded(join(dir, makeName)) : "";
+  const makeTargets = parseMakeTargets(make).targets;
+  const alternatives = [...labeled.map((files) => ({ files, source: "container configuration label" }))];
+  const warnings: string[] = [];
+  for (const hints of makeComposeFiles(make)) {
+    const files = hints.flatMap((path) => composeFile(dir, path) ?? []);
+    if (files.length === hints.length) alternatives.push({ files, source: makeName! });
+    else warnings.push("Compose file references in the Makefile need confirmation");
+  }
+  const defaults = composeFilesAt(dir);
+  if (defaults.length) alternatives.push({ files: defaults, source: "conventional Compose filename" });
+  const preferred = alternatives[0];
+  if (preferred && alternatives.some((item) => JSON.stringify(item.files) !== JSON.stringify(preferred.files))) warnings.push("Compose file sources disagree; configuration needs confirmation");
+  const compose = parseCompose(dir, preferred?.files ?? [], readControls);
+  const evidence = alternatives.flatMap(({ files, source }) => files.map((file) => `${relative(dir, file)} from ${source}`));
+  if (stacks.includes("nextjs")) evidence.push("Next.js dependency declared in package.json");
   const components: Component[] = [];
   if (compose) {
-    const projectName = undefined;
-    components.push({ id: "compose", name: "Compose", kind: "compose", cwd: dir, compose: { files: compose.files.map((f) => relative(dir, f)), projectName: projectName ?? "", profiles: compose.profiles, services: compose.services }, dependsOn: [] });
+    components.push({ id: "compose", name: "Compose", kind: "compose", cwd: dir, compose: { files: compose.files.map((f) => relative(dir, f)), projectName: "", profiles: compose.profiles, services: compose.services }, dependsOn: [] });
   }
   if (plain(pkg)) {
     const scripts = plain(pkg.scripts) ? pkg.scripts : {};
     const scriptNames = Object.keys(scripts);
     const vite = stacks.includes("vite");
-    const script = vite ? (scriptNames.includes("dev") ? "dev" : undefined) : scriptNames.includes("start") ? "start" : undefined;
-    if (script) components.push({ id: vite ? "frontend" : "node", name: vite ? "Frontend" : "Node", kind: "native", cwd: dir, argv: ["bun", "run", script, ...(vite ? ["--", "--port", "${PORT}", "--strictPort"] : [])], dependsOn: [], ...(vite ? { url: "http://127.0.0.1:${PORT}" } : {}) });
+    const next = stacks.includes("nextjs");
+    const frontend = vite || next;
+    const script = frontend && scriptNames.includes("dev") ? "dev" : !vite && scriptNames.includes("start") ? "start" : undefined;
+    if (script) components.push({ id: frontend ? "frontend" : "node", name: next ? "Next.js" : vite ? "Frontend" : "Node", kind: "native", cwd: dir, argv: ["bun", "run", script, ...(frontend ? ["--", "--port", "${PORT}"] : []), ...(vite ? ["--strictPort"] : [])], dependsOn: [], ...(frontend ? { url: "http://127.0.0.1:${PORT}" } : {}) });
   }
-  return { stacks: [...new Set(stacks)], compose, makeTargets, components };
+  return { stacks: [...new Set(stacks)], compose, makeTargets, components, evidence, warnings };
+}
+function workspaceDirectories(root: string, warnings: string[]): string[] {
+  const manifest = join(root, "package.json");
+  if (!regular(manifest)) return [];
+  const data = parseJson(readBounded(manifest));
+  const workspaces = plain(data) ? data.workspaces : undefined;
+  const entries = plain(workspaces) ? workspaces.packages : workspaces;
+  if (!Array.isArray(entries)) return [];
+  const patterns = entries.slice(0, 100).flatMap((entry) => {
+    if (typeof entry !== "string" || entry.length > 200 || entry.startsWith("/")) return [];
+    const pattern = entry.replace(/^\.\//, "").replace(/\/$/, "");
+    if (pattern.split("/").some((part) => !part || part === "." || part === "..")) return [];
+    try { return [new Bun.Glob(pattern)]; } catch { return []; }
+  });
+  if (!patterns.length) return [];
+  const directories: string[] = [];
+  let visited = 0;
+  const visit = (dir: string, depth: number) => {
+    if (visited >= 5000 || directories.length >= 100 || depth > 8) return;
+    let children;
+    try { children = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of children) {
+      if (++visited > 5000 || directories.length >= 100) return;
+      if (!entry.isDirectory() || entry.name.startsWith(".") || SKIP.has(entry.name)) continue;
+      const child = join(dir, entry.name);
+      if (isProtected(child)) continue;
+      if (regular(join(child, "package.json")) && patterns.some((pattern) => pattern.match(relative(root, child)))) directories.push(child);
+      visit(child, depth + 1);
+    }
+  };
+  visit(root, 1);
+  if (visited >= 5000 || directories.length >= 100 || entries.length > 100) warnings.push("Workspace scan reached its configured entry limit");
+  return directories;
+}
+
+function labeledComposition(root: string, { labels }: ContainerEvidence): { dir: string; files: string[] } | undefined {
+  const workdir = labels["com.docker.compose.project.working_dir"] ?? root;
+  const configured = labels["com.docker.compose.project.config_files"];
+  if (typeof workdir !== "string" || !isAbsolute(workdir) || resolve(workdir) !== workdir || !within(workdir, root)) return;
+  try { if (realpathSync(workdir) !== workdir || !lstatSync(workdir).isDirectory() || isProtected(workdir)) return; } catch { return; }
+  if (typeof configured !== "string") return { dir: workdir, files: [] };
+  const hints = configured.split(",").map((file) => file.trim());
+  if (hints.length > 12 || hints.some((hint) => !hint)) return;
+  const files = hints.flatMap((file) => composeFile(workdir, file) ?? []);
+  if (files.length === hints.length) return { dir: workdir, files };
+}
+
+function describePorts(declared: PublishedPort[], observed: PublishedPort[], listeners: Set<number>): PortLink[] {
+  const links = new Map<string, PortLink>();
+  const key = ({ service, target, published }: PublishedPort) => `${service}:${published}:${target}`;
+  const declaredKeys = new Set(declared.map(key)), observedKeys = new Set(observed.map(key));
+  for (const port of [...declared, ...observed]) {
+    const id = key(port);
+    if (links.has(id)) continue;
+    const inFile = declaredKeys.has(id);
+    const inContainer = observedKeys.has(id);
+    const alternatives = [...(inContainer ? declared : []), ...(inFile ? observed : [])];
+    const disagree = alternatives.some((entry) => {
+      const other = key(entry);
+      return other !== id && (entry.published === port.published || entry.service === port.service && entry.target === port.target) &&
+        (!inFile || !inContainer || !declaredKeys.has(other) || !observedKeys.has(other));
+    });
+    const evidence = [inFile ? "Compose port declaration" : "", inContainer ? "Docker container TCP binding" : "",
+      listeners.has(port.published) ? "Local TCP listener" : ""].filter(Boolean);
+    if (disagree) evidence.push("Compose and runtime port evidence needs confirmation");
+    links.set(id, { ...port, status: inContainer && !disagree ? "confirmed" : "needs_confirmation", evidence });
+  }
+  return [...links.values()];
 }
 function stableInput(input: SetupInput): string { return JSON.stringify({ path: input.path, name: input.name, preset: input.preset, id: input.id, composeProjectName: input.composeProjectName }); }
 
@@ -190,7 +255,7 @@ export class Discovery implements DiscoveryPort {
   constructor(private readonly options: { catalog: CatalogPort; run: Executor }) {}
   private get catalog() { return this.options.catalog; }
   /** Local context check plus one batched inspect of every container's labels. */
-  private async containerLabels(): Promise<Array<Record<string, unknown>>> {
+  private async containerEvidence(): Promise<ContainerEvidence[]> {
     const context = await runReadOnly(this.options.run, ["docker", "context", "inspect", "--format", "json"]);
     let contexts: unknown;
     try { contexts = JSON.parse(context.stdout); } catch { fail("Docker context evidence is unavailable or malformed", "inspection_unavailable", 503); }
@@ -204,55 +269,86 @@ export class Discovery implements DiscoveryPort {
     if (inspected.code !== 0) fail("Docker container identity inspection failed", "inspection_unavailable", 503);
     const body = parseJson(inspected.stdout);
     if (!Array.isArray(body)) fail("Docker container identity inspection failed", "inspection_unavailable", 503);
-    return body.flatMap((item) => plain(item) && plain(item.Config) && plain(item.Config.Labels) ? [item.Config.Labels] : []);
+    return body.flatMap((item) => {
+      if (!plain(item) || !plain(item.Config) || !plain(item.Config.Labels)) return [];
+      const labels = item.Config.Labels, service = labels["com.docker.compose.service"];
+      const ports = typeof service === "string" && SERVICE_NAME.test(service) && plain(item.NetworkSettings) &&
+        plain(item.State) && (item.State.Running === true || item.State.Status === "running") ? containerPorts(service, item.NetworkSettings.Ports) : [];
+      return [{ labels, ports }];
+    });
   }
-  private async detect(path: string, listeners?: Set<number>, labelCache?: { value?: Promise<Array<Record<string, unknown>>> }): Promise<Detection> {
+  private async detect(path: string, labelCache: { value?: Promise<ContainerEvidence[]> } = {}, feature = false, probeLabels = true): Promise<DiscoveryEvidence> {
     const canonical = this.catalog.assertAllowedPath(path, true);
     const dir = realpathSync(canonical);
     const st = lstatSync(dir); if (!st.isDirectory() || st.isSymbolicLink()) fail("Scan path must be a regular approved directory", "invalid", 400);
-    const base = projectMetadata(dir);
-    const metadata = { ...base, components: [...base.components], stacks: [...base.stacks], makeTargets: [...base.makeTargets] };
     const warnings: string[] = [];
     const childEntries = readdirSync(dir, { withFileTypes: true });
     if (childEntries.length > 5000) warnings.push("Child project scan stopped at 5000 directory entries");
-    const childDirs = childEntries.slice(0, 5000).filter((entry) => entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith(".") && !SKIP.has(entry.name)).map((entry) => join(dir, entry.name)).filter((child) => !isProtected(child)).sort();
-    for (const child of childDirs) {
-      const childData = projectMetadata(child);
-      if (!childData.components.length) continue;
-      metadata.stacks.push(...childData.stacks);
-      metadata.makeTargets.push(...childData.makeTargets);
-      for (const component of childData.components) {
-        const prefix = safeName(basename(child)).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "") || "app";
-        metadata.components.push({ ...component, id: `${prefix}-${component.id}`.slice(0, 64), name: `${basename(child)} ${component.name}` });
+    const direct = childEntries.slice(0, 5000).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && !SKIP.has(entry.name))
+      .map((entry) => join(dir, entry.name)).filter((child) => !isProtected(child)).sort();
+    const workspaces = workspaceDirectories(dir, warnings);
+    const local = new Map([dir, ...new Set([...direct, ...workspaces])].map((path) => [path, projectMetadata(path, [], !feature)]));
+    const git = gitKind(dir);
+    const localCompose = [...local.values()].some((value) => value.compose);
+    let containers: ContainerEvidence[] = [];
+    if (localCompose || probeLabels) {
+      try { containers = await (labelCache.value ??= this.containerEvidence()); }
+      catch (error) {
+        if (localCompose && !feature) throw error;
+        warnings.push(safeError(error));
       }
     }
-    metadata.stacks = [...new Set(metadata.stacks)];
-    const composeComponents = metadata.components.filter((component) => component.kind === "compose");
-    if (composeComponents.length) {
-      const cache = labelCache ?? {};
-      cache.value ??= this.containerLabels();
-      const identities = new Set<string>();
-      {
-        for (const labels of await cache.value) {
-          const workDir = labels["com.docker.compose.project.working_dir"];
-          const configFiles = labels["com.docker.compose.project.config_files"];
-          const associated = composeComponents.some((component) => {
-            const componentDir = resolve(component.cwd);
-            return (typeof workDir === "string" && resolve(workDir) === componentDir)
-              || (typeof configFiles === "string" && configFiles.split(",").some((file) => component.compose!.files.some((composeFile) => resolve(componentDir, composeFile) === resolve(file))));
-          });
-          if (!associated) continue;
-          const name = labels["com.docker.compose.project"];
-          if (typeof name === "string" && ["devhub", "dev-infra", "devhub-infra", "dev-shared-net"].includes(name) || typeof name === "string" && name.startsWith("infra-")) fail("Protected DevHub Compose identity cannot be adopted", "unsafe_identity", 409);
-          if (typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,62}$/.test(name)) identities.add(name);
+    const compositions = containers.flatMap((container) => {
+      const selected = labeledComposition(dir, container);
+      return selected ? [{ ...selected, container }] : [];
+    });
+    const directories = new Set([...local.keys(), ...compositions.map((entry) => entry.dir)]);
+    const stacks = new Set<string>(), makeTargets = new Set<string>();
+    const components: Component[] = [], evidence: string[] = [];
+    const declared: PublishedPort[] = [], observed: PublishedPort[] = [];
+    for (const path of directories) {
+      const matching = compositions.filter((entry) => entry.dir === path);
+      const labeledFiles = matching.flatMap((entry) => entry.files.length ? [entry.files] : []);
+      const data = (!labeledFiles.length && local.get(path)) || projectMetadata(path, labeledFiles, !feature);
+      for (const stack of data.stacks) stacks.add(stack);
+      for (const target of data.makeTargets) makeTargets.add(target);
+      const prefix = relative(dir, path);
+      if (workspaces.includes(path)) evidence.push(`${prefix} from package.json workspaces`);
+      evidence.push(...data.evidence.map((item) => prefix ? `${prefix}: ${item}` : item));
+      warnings.push(...data.warnings.map((item) => prefix ? `${prefix}: ${item}` : item));
+      if (data.compose) declared.push(...data.compose.ports);
+      for (const component of data.components) {
+        if (component.compose) {
+          const identities = new Set<string>();
+          for (const { files, container } of matching) {
+            const name = container.labels["com.docker.compose.project"];
+            if (typeof name !== "string") continue;
+            if (["devhub", "dev-infra", "devhub-infra", "dev-shared-net"].includes(name) || name.startsWith("infra-")) fail("Protected DevHub Compose identity cannot be adopted", "unsafe_identity", 409);
+            if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(name)) continue;
+            identities.add(name);
+            if (!files.length || JSON.stringify(files) === JSON.stringify(data.compose?.files)) observed.push(...container.ports);
+          }
+          if (identities.size === 1) component.compose.projectName = [...identities][0]!;
+          else warnings.push(identities.size > 1 ? "Multiple existing Compose identities were found; provide composeProjectName to adopt explicitly" : "No existing Compose identity was confirmed; provide composeProjectName to adopt explicitly");
+        }
+        if (path === dir) components.push(component);
+        else {
+          const idPrefix = safeName(prefix).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "") || "app";
+          components.push({ ...component, id: `${idPrefix}-${component.id}`.slice(0, 64), name: `${basename(path)} ${component.name}` });
         }
       }
-      if (identities.size === 1) for (const component of composeComponents) component.compose!.projectName = [...identities][0]!;
-      else if (identities.size > 1) warnings.push("Multiple existing Compose identities were found; provide composeProjectName to adopt explicitly");
-      else warnings.push("No existing Compose identity was confirmed; provide composeProjectName to adopt explicitly");
-      if (listeners) { const result = await runReadOnly(this.options.run, ["ss", "-H", "-ltn"]); if (result.code !== 0) fail("Host listener inventory is unavailable", "inspection_unavailable", 503); for (const m of result.stdout.matchAll(/:(\d+)(?:\s|$)/gm)) listeners.add(Number(m[1])); }
     }
-    return { path: dir, name: basename(dir), git: gitKind(dir), stacks: metadata.stacks, composeFiles: composeComponents.flatMap((c) => c.compose!.files.map((f) => relative(dir, resolve(c.cwd, f)))), makeTargets: metadata.makeTargets, components: metadata.components, warnings };
+    let listeners = new Set<number>();
+    if (declared.length || observed.length) {
+      try { listeners = await this.listeners(); } catch { warnings.push("Local TCP listener inventory is unavailable"); }
+    }
+    const portLinks = describePorts(declared, observed, listeners);
+    if (portLinks.some((link) => link.status === "needs_confirmation")) warnings.push("Some Compose port links need confirmation");
+    return {
+      path: dir, name: basename(dir), git, stacks: [...stacks], makeTargets: [...makeTargets], components,
+      composeFiles: components.flatMap((component) => component.compose?.files.map((file) => relative(dir, resolve(component.cwd, file))) ?? []),
+      warnings: [...new Set(warnings)], evidence: [...new Set(evidence)], portLinks,
+    };
   }
   async scan(path: string, depth = 4): Promise<Detection[]> {
     if (!Number.isInteger(depth) || depth < 0 || depth > 8) fail("Scan depth must be between 0 and 8");
@@ -263,10 +359,14 @@ export class Discovery implements DiscoveryPort {
     const context: ScanContext = { entries: 0, warnings: [], detections: [], depth };
     const dirs = candidateDirectories(canonical, depth, context);
     const detections: Detection[] = [];
-    const labelCache: { value?: Promise<Array<Record<string, unknown>>> } = {};
-    for (const dir of dirs) {
-      try { const detection = await this.detect(dir, undefined, labelCache); detections.push(detection); }
+    const labelCache: { value?: Promise<ContainerEvidence[]> } = {};
+    for (const dir of dirs.includes(canonical) ? dirs : [...dirs, canonical]) {
+      try {
+        const detection = await this.detect(dir, labelCache);
+        if (dirs.includes(dir) || detection.composeFiles.length) detections.push(detection);
+      }
       catch (error) {
+        if (!dirs.includes(dir)) continue;
         try {
           const metadata = projectMetadata(dir);
           detections.push({ path: dir, name: basename(dir), git: gitKind(dir), stacks: metadata.stacks, composeFiles: metadata.compose?.files.map((file) => relative(dir, file)) ?? [], makeTargets: metadata.makeTargets, components: metadata.components, warnings: [safeError(error)] });
@@ -276,7 +376,8 @@ export class Discovery implements DiscoveryPort {
     if (context.warnings.length && detections.length) detections[0]!.warnings.push(...context.warnings);
     return detections;
   }
-  async inspect(path: string): Promise<Detection> { return this.detect(path); }
+  async inspect(path: string): Promise<DiscoveryEvidence> { return this.detect(path); }
+  async inspectFeatureInputs(path: string): Promise<DiscoveryEvidence> { return this.detect(path, {}, true); }
   presets(): Preset[] { return PRESETS.map((preset) => ({ ...preset })); }
   private async listeners(): Promise<Set<number>> {
     const result = await runReadOnly(this.options.run, ["ss", "-H", "-ltn"]);
@@ -296,7 +397,7 @@ export class Discovery implements DiscoveryPort {
     if (!input || typeof input !== "object" || !PRESETS.some((p) => p.id === input.preset) || typeof input.name !== "string" || input.name.trim().length < 1 || input.name.length > 128) fail("Invalid setup input");
     const root = this.catalog.assertAllowedPath(input.path, true); const canonical = realpathSync(root);
     if (isProtected(canonical)) fail("Protected DevHub paths cannot be registered", "path_denied", 403);
-    const detection = await this.inspect(canonical);
+    const detection = await this.detect(canonical, {}, false, input.preset !== "native");
     const id = input.id ?? safeName(input.name).toLowerCase();
     if (!validProjectId(id)) fail("Project ID must contain only lowercase letters, numbers, underscores, and hyphens");
     try { this.catalog.getProject(id); fail("Project ID is already registered", "conflict", 409); } catch (error) { if (!(error instanceof DevHubError) || error.code !== "not_found") throw error; }
@@ -326,7 +427,7 @@ export class Discovery implements DiscoveryPort {
       if (!component.argv?.includes("${PORT}")) return;
       let port = 5173;
       while (used.has(port) && port < 65536) port++;
-      if (port >= 65536) fail("No available port for the Vite frontend", "port_unavailable", 409);
+      if (port >= 65536) fail("No available port for the frontend", "port_unavailable", 409);
       used.add(port);
       components[index] = { ...component, argv: component.argv!.map((arg) => arg === "${PORT}" ? String(port) : arg), url: `http://127.0.0.1:${port}` };
     });
