@@ -12,6 +12,7 @@
   },
   "include": [
     "src/**/*.ts",
-    "../../tools/**/*.ts"
+    "../../tools/**/*.ts",
+    "../../data/examples/agent-mission/fixture.ts"
   ]
 }

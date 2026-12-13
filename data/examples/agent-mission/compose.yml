@@ -1,0 +1,27 @@
+x-application: &application
+  image: oven/bun:1.4.5-slim
+  working_dir: /demo
+  volumes:
+    - .:/demo:ro
+
+services:
+  runner:
+    <<: *application
+    command: ["sleep", "infinity"]
+  api:
+    <<: *application
+    command: ["bun", "--no-env-file", "fixture.ts", "api"]
+  worker:
+    <<: *application
+    command: ["bun", "--no-env-file", "fixture.ts", "worker"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/worker-ready"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+  web:
+    <<: *application
+    command: ["bun", "--no-env-file", "fixture.ts", "web"]
+  pro:
+    <<: *application
+    command: ["bun", "--no-env-file", "fixture.ts", "pro"]
