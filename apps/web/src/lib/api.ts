@@ -6,9 +6,11 @@ import type {
   ContainerInfo,
   VersionReport,
   CreateDraft,
+  CreateEnvironment,
   CreateInput,
   DirectoryListing,
   CreatePlan,
+  Environment,
   LogEntry,
   Operation,
   Preset,
@@ -124,30 +126,15 @@ const id = encodeURIComponent;
 
 export interface SessionState { authenticated: boolean }
 
-export type EnvironmentObserved = "creating" | "starting" | "ready" | "degraded" | "error" | "stopping" | "stopped" | "destroying" | "destroyed";
 export interface EnvironmentRecipeSummary { id: string }
-export interface FeatureEnvironment {
-  id: string;
-  project: string;
-  feature: string;
-  observed: EnvironmentObserved;
-  desired: "running" | "stopped" | "destroyed";
-  observationError?: { code: string; message: string };
-  preview?: { url: string; port: number; domainUrl?: string; tunnel?: { remoteHost: string; remotePort: number } };
-  operation?: { step: string; error?: { code: string; message: string } };
-  configuration?: { services?: string[] };
-  resources?: { containers?: { id: string; name: string; service: string; state: string; health?: string }[] };
-  [key: string]: unknown;
-}
+export type FeatureEnvironment = Pick<Environment,
+  "id" | "project" | "feature" | "observed" | "desired" | "operation" | "observationError" |
+  "mission" | "profile" | "idle" | "lastCheck" | "configuration" | "preview"
+> & Partial<Pick<Environment, "repos" | "resources" | "activeAt" | "idleMinutes">>;
 
-export interface CreateEnvironmentInput {
-  project: string;
-  feature: string;
-  refs?: Record<string, string>;
-  branches?: Record<string, string>;
-  idempotencyKey?: string;
-  build?: boolean;
-}
+export type CreateEnvironmentInput = Pick<CreateEnvironment,
+  "project" | "feature" | "refs" | "branches" | "newBranch" | "mission" | "profile" | "idempotencyKey" | "build"
+>;
 
 export const getSession = (signal?: AbortSignal) => request<SessionState>("GET", "/session", { signal });
 export const pair = (code: string, signal?: AbortSignal) =>
