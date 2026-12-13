@@ -6,7 +6,9 @@ import { Catalog } from "../catalog";
 import type { Executor } from "@devhub/contracts";
 import type { Environment, Recipe } from "@devhub/contracts";
 import { renderCompose, verifyComposePaths } from "./compose";
+import { privateDataSecrets } from "./data-services";
 import { Environments } from "./index";
+import { routeHostname, routeOrigin } from "./service-origins";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -241,4 +243,131 @@ test("hardened isolation refuses a root service writing into a worktree and sour
   source.recipe.capabilities = { api: ["CHOWN"] };
   source.model.services.api.cap_add = ["CHOWN"];
   await expect(renderCompose(source.run, source.recipe, source.env, source.output)).rejects.toThrow("requests host privileges");
+});
+
+test("resource limits retain explicit Compose values, add defaults and enforce the total before revalidation", async () => {
+  const f = fixture();
+  f.recipe.resources = { cpus: 1, memoryMiB: 512, pids: 128, budget: { cpus: 1.5, memoryMiB: 768 } };
+  const api = f.model.services.api;
+  api.cpus = 0.5;
+  api.mem_limit = "256m";
+  api.pids_limit = 64;
+  api.deploy = { resources: { limits: { cpus: "0.5", memory: "256M" }, reservations: { memory: "128M" } } };
+  await renderCompose(f.run, f.recipe, f.env, f.output);
+  const rendered = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8")).services;
+  expect(rendered.api.cpus).toBe(0.5);
+  expect(rendered.api.mem_limit).toBe(256 * 1024 ** 2);
+  expect(rendered.api.pids_limit).toBe(64);
+  expect(rendered.api.deploy.resources).toEqual({ limits: { cpus: "0.5", memory: "256M" }, reservations: { memory: "128M" } });
+  expect(rendered["devhub-preview"].pids_limit).toBe(128);
+  expect(rendered["devhub-preview"].deploy.resources.limits).toEqual({ cpus: "1", memory: "512M" });
+
+  f.recipe.resources.budget = { cpus: 1.4, memoryMiB: 768 };
+  f.commands.length = 0;
+  await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toMatchObject({ code: "capacity_cpu" });
+  expect(f.commands.some((argv) => argv.includes("/dev/null"))).toBe(false);
+  f.recipe.resources.budget = { cpus: 1.5, memoryMiB: 767 };
+  await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toMatchObject({ code: "capacity_memory" });
+});
+
+test("named preview routes share the gateway and keep origins distinct for the same feature name", async () => {
+  const f = fixture();
+  f.env.id = `ef-${"a".repeat(32)}`;
+  f.recipe.routes = [{ host: "web", path: "/", service: "api", port: 8080 }, { host: "api", path: "/", service: "api", port: 8081 }, { path: "/legacy", service: "api", port: 8080 }];
+  f.recipe.origins = { api: { WEB_ORIGIN: "web", API_ORIGIN: "api" } };
+  await renderCompose(f.run, f.recipe, f.env, f.output);
+  const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
+  const caddy = readFileSync(join(f.output, "Caddyfile"), "utf8");
+  expect(caddy).toContain("handle /__devhub_health");
+  expect(caddy).toContain("path /legacy /legacy/*");
+  expect(caddy).toContain(`http://${routeHostname(f.env, f.recipe, "web")}:8080`);
+  expect(caddy).toContain(`http://${routeHostname(f.env, f.recipe, "api")}:8080`);
+  expect(model.services.api.environment).toEqual({ WEB_ORIGIN: routeOrigin(f.env, f.recipe, "web"), API_ORIGIN: routeOrigin(f.env, f.recipe, "api") });
+  expect(model.services.api.networks.default.aliases).toHaveLength(3);
+  expect(model.services["devhub-preview"].ports).toHaveLength(1);
+  expect(routeHostname({ ...f.env, id: `ef-${"b".repeat(32)}` }, f.recipe, "web")).not.toBe(routeHostname(f.env, f.recipe, "web"));
+});
+
+test("native routes stay out of the gateway and opt-in container callbacks use their assigned host port", async () => {
+  const f = fixture();
+  f.recipe.isolation = "dedicated";
+  f.recipe.native = [{ service: "web", repository: "app", argv: ["web"] }];
+  f.recipe.routes = [{ host: "web", path: "/", service: "web", port: 8080 }];
+  f.recipe.origins = { api: { WEB_ORIGIN: "web" } };
+  f.recipe.hostAccess = ["api"];
+  f.env.nativePorts = { web: 14405 };
+  const result = await renderCompose(f.run, f.recipe, f.env, f.output);
+  const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
+  expect(result.services).toEqual(["api"]);
+  expect(model.services.api.environment.WEB_ORIGIN).toBe("http://devhub.host.local:14405");
+  expect(model.services.api.extra_hosts).toEqual({ "devhub.host.local": ["host-gateway"] });
+});
+
+test("dedicated networks are internal by default and only chosen services get a separate Internet network", async () => {
+  const f = fixture();
+  f.recipe.isolation = "dedicated";
+  f.recipe.compose.services = ["api", "outside"];
+  f.recipe.internet = ["outside"];
+  f.model.services.outside = { image: "alpine:3", networks: { default: {} } };
+  f.model.services.api.extra_hosts = { "host.docker.internal": ["host-gateway"] };
+  await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toThrow("api.extra_hosts");
+  f.recipe.hostAccess = ["api"];
+  await renderCompose(f.run, f.recipe, f.env, f.output);
+  const { services, networks } = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
+  const external = (name: string) => Object.keys(services[name].networks).filter((key) => !networks[key].internal);
+  expect(external("api")).toEqual([]);
+  expect(external("outside")).toHaveLength(1);
+  expect(external("devhub-preview")).toHaveLength(1);
+  expect(external("outside")).not.toEqual(external("devhub-preview"));
+});
+
+test("dedicated creation reports residual shared service references by variable name", async () => {
+  const f = fixture();
+  f.recipe.isolation = "dedicated";
+  f.model.services.api.environment = { MAILER_DSN: "smtp://infra-mailpit:1025", SEARCH: "http://infra-meilisearch:7700", CALLBACK: "http://host.docker.internal:3000" };
+  await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toThrow("api.MAILER_DSN, api.SEARCH, api.CALLBACK");
+});
+
+test("private data use feature-owned volumes and override shared links through runtime file references", async () => {
+  const f = fixture();
+  f.recipe.isolation = "hardened";
+  f.recipe.data = { postgres: "postgres:18-alpine", redis: "redis:7-alpine", rabbitmq: "rabbitmq:4-alpine", meilisearch: "getmeili/meilisearch:v1.48", mailpit: "axllent/mailpit:v1.30.7" };
+  f.recipe.dataClients = ["api"];
+  f.recipe.compose.services.push("worker");
+  f.model.services.worker = { image: "alpine:3", networks: { default: {} } };
+  f.model.services.api.depends_on = { postgres: { condition: "service_healthy" } };
+  f.model.services.api.environment = { DATABASE_URL: "postgresql://infra-postgres/db", SMTP_HOST: "infra-mailpit", DISPLAY_NAME: "Fixture" };
+  const result = await renderCompose(f.run, f.recipe, f.env, f.output);
+  const secrets = privateDataSecrets(f.output);
+  const stored = readFileSync(join(f.output, "compose.json"), "utf8");
+  const model = JSON.parse(stored);
+  expect(secrets).toHaveLength(4);
+  expect(secrets.every((secret) => !stored.includes(secret) && !readFileSync(join(f.output, "compose.vars"), "utf8").includes(secret))).toBe(true);
+  expect(stored.includes("infra-postgres") || stored.includes("infra-mailpit")).toBe(false);
+  expect(model.services.api.environment).toEqual({ DISPLAY_NAME: "Fixture" });
+  const links = readFileSync(model.services.api.env_file[0].path, "utf8");
+  expect(links.includes("@postgres:5432/devhub") && links.includes("@redis:6379") && links.includes("@rabbitmq:5672/%2F") && links.includes("SMTP_HOST=mailpit")).toBe(true);
+  expect(Object.keys(model.services.worker.networks)).toEqual(["default"]);
+  expect(Object.keys(model.services.postgres.networks)).toEqual(["devhub-data"]);
+  expect(model.networks["devhub-data"].internal).toBe(true);
+  expect(model.services.postgres.volumes[0].target).toBe("/var/lib/postgresql");
+  expect(model.services.postgres.cap_add).toContain("SETUID");
+  expect(result.volumes).toHaveLength(5);
+  expect(verifyComposePaths(f.env, f.output)).toBe(result.fingerprint);
+  rmSync(model.services.api.env_file[0].path);
+  expect(() => verifyComposePaths(f.env, f.output)).toThrow("private data configuration is missing");
+});
+
+test("private data reject collisions with source services, volumes and networks", async () => {
+  const f = fixture();
+  f.recipe.isolation = "dedicated";
+  f.recipe.data = { postgres: "postgres:17-alpine" };
+  f.model.services.postgres = { image: "postgres:17-alpine" };
+  await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toThrow("conflicts with a generated private data service");
+  delete f.model.services.postgres;
+  f.model.volumes["devhub-data-postgres"] = {};
+  await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toThrow("volume conflicts");
+  delete f.model.volumes["devhub-data-postgres"];
+  f.model.networks["devhub-data"] = {};
+  await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toThrow("network conflicts");
 });
