@@ -240,7 +240,7 @@ function applyResourceLimits(model: Model, recipe: Recipe): void {
     service.pids_limit = processes;
     service.deploy = { ...deploy, resources: { ...resources, limits: {
       ...limits, cpus: String(cpu), memory: memory % 1024 ** 2 === 0 ? `${memory / 1024 ** 2}M` : String(memory),
-      ...(limits.pids === undefined ? {} : { pids: processes }),
+      pids: processes,
     } } };
   }
   if (budget && totalCpus > budget.cpus + 1e-9) throw new DevHubError("Compose service CPU limits exceed the feature budget", "capacity_cpu", 503);
@@ -266,7 +266,7 @@ function validateHostAccess(model: Model, recipe: Recipe): void {
 }
 
 function escapeCompose(value: unknown): unknown {
-  if (typeof value === "string") return value.replaceAll("$", "$$");
+  if (typeof value === "string") return value.replaceAll("$", () => "$$");
   if (Array.isArray(value)) return value.map(escapeCompose);
   if (object(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, escapeCompose(item)]));
   return value;

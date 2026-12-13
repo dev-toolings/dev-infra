@@ -53,7 +53,7 @@ test("renders an isolated Compose model and a path preserving gateway", async ()
   expect(result.serviceImages.api).toMatch(/^devhub-env-[a-f0-9]{12}-[a-f0-9]{12}:latest$/);
   expect(result.serviceImages["devhub-preview"]).toContain("caddy:2.11.9-alpine@sha256:");
   expect(model.services.api.labels["com.devhub.feature"]).toBe("demo-feature");
-  expect(model.services.api.deploy.resources.limits).toEqual({ cpus: "1", memory: "512M" });
+  expect(model.services.api.deploy.resources.limits).toEqual({ cpus: "1", memory: "512M", pids: 512 });
   expect(model.services["devhub-preview"].ports).toEqual([{ target: 8080, host_ip: "127.0.0.1", protocol: "tcp" }]);
   expect(result.networks).toHaveLength(1);
   expect(Object.keys(model.services["devhub-preview"].networks)).toEqual(["default"]);
@@ -258,9 +258,9 @@ test("resource limits retain explicit Compose values, add defaults and enforce t
   expect(rendered.api.cpus).toBe(0.5);
   expect(rendered.api.mem_limit).toBe(256 * 1024 ** 2);
   expect(rendered.api.pids_limit).toBe(64);
-  expect(rendered.api.deploy.resources).toEqual({ limits: { cpus: "0.5", memory: "256M" }, reservations: { memory: "128M" } });
+  expect(rendered.api.deploy.resources).toEqual({ limits: { cpus: "0.5", memory: "256M", pids: 64 }, reservations: { memory: "128M" } });
   expect(rendered["devhub-preview"].pids_limit).toBe(128);
-  expect(rendered["devhub-preview"].deploy.resources.limits).toEqual({ cpus: "1", memory: "512M" });
+  expect(rendered["devhub-preview"].deploy.resources.limits).toEqual({ cpus: "1", memory: "512M", pids: 128 });
 
   f.recipe.resources.budget = { cpus: 1.4, memoryMiB: 768 };
   f.commands.length = 0;
@@ -354,6 +354,8 @@ test("private data use feature-owned volumes and override shared links through r
   expect(model.networks["devhub-data"].internal).toBe(true);
   expect(model.services.postgres.volumes[0].target).toBe("/var/lib/postgresql");
   expect(model.services.postgres.cap_add).toContain("SETUID");
+  expect(model.services.redis.command.at(-1)).toContain("$$REDIS_PASSWORD");
+  expect(model.services.redis.healthcheck.test.at(-1)).toContain("$$REDIS_PASSWORD");
   expect(result.volumes).toHaveLength(5);
   expect(verifyComposePaths(f.env, f.output)).toBe(result.fingerprint);
   rmSync(model.services.api.env_file[0].path);
