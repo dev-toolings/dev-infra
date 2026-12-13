@@ -9,6 +9,119 @@ Feature environments give each Git feature branch a separate Compose project, se
 - Git is available, and the user running DevHub can read the source repositories and write the selected worktree directory.
 - Available disk space and memory are sufficient for the recipe resource limits and container images.
 
+## Agent worktrees
+
+An assignment is a project or recipe ID plus a mission ID. Use a short ticket
+identifier such as `TASK-42`. A project has at most one active environment per
+mission. A second request with the same inputs returns the same environment.
+A different request for a live mission returns `mission_conflict`.
+
+```bash
+devhub root add /srv/checkouts
+cd /srv/checkouts/shop-agent/src
+devhub env plan --here --mission TASK-42 --json
+devhub env attach --here --mission TASK-42 --json
+devhub env handoff --here --json
+devhub env handoff --project shop --mission TASK-42 --json
+```
+
+The last command assumes `shop` is the project reported by the attachment.
+Git-only use can also infer a stable local project ID from the Git common
+directory without a registered app. Supply `--project shop` if several
+registered recipes match. Approve both the source and the actual worktree
+when they have separate parents. Repeat `--repo NAME=/absolute/checkout` to
+attach other repositories. Unmapped repositories get new managed worktrees.
+
+An attached path must be a registered checkout of the declared Git source.
+The initial SHA stays in `repos[].sha`. A refreshed mission also reports
+`head` and `dirty`. Changing branches, moving the checkout or reusing it for
+another live mission fails. DevHub leaves the caller's index and local edits
+in place and makes its Compose bind mounts read-only. Use named volumes for
+writable dependencies and caches. Native commands run as your Linux user and
+can write files. Only grant `--allow-native` after reviewing the commands.
+
+Use `--here` instead of an environment ID with `status`, `start`, `stop`,
+`logs`, `test`, `exec`, `preview`, `resume` or `destroy`. Retire an external
+checkout with `devhub env destroy --here`. Worktree removal targets only
+DevHub-created paths in a mixed environment. An entirely external environment
+refuses `--remove-worktrees`, including with `--force`. Stop keeps ownership,
+and retirement frees the checkout for another mission.
+
+| Profile | Behavior |
+| --- | --- |
+| `code` | Git only. This is the default for `attach`. No application, data service, Docker check or host shell is needed. |
+| `tests` | Starts the selected Compose services and private data, runs bootstrap, checks and tests, and omits the browser gateway and native services. Use `env test ID` to run the test steps again. |
+| `application` | Default for `create` and `integrate`. Starts the recipe, runs checks and publishes configured previews. Run the test phase separately. |
+
+A non-code attachment requires a reviewed file or adopted recipe without
+local file copies into the external checkout. An automatically generated
+managed-project recipe prepares dependency directories and therefore needs
+a fresh worktree. Run `env plan` with the same inputs to inspect Git revisions,
+service selection, image pins, network exceptions and resource limits.
+Compose enforces actual resource totals before starting services.
+
+## Try revisions together
+
+```bash
+devhub env create shop --mission TASK-43 --profile code --new-branch fix/login --base origin/main
+devhub env plan shop --mission combined --ref api=main --merge api=fix/login --ref web=fix/menu
+devhub env integrate shop --mission combined --ref api=main --merge api=fix/login --ref web=fix/menu
+```
+
+The combination example assumes repositories named `api` and `web`. Git
+refs must already exist locally. Use `--branch NAME=BRANCH` to check out
+an existing, available branch or `--new-branch BRANCH` to create the requested
+name in each repository. An occupied new name fails with `branch_exists`.
+Repeat `--merge NAME=REF` to combine commits in order on the selected base.
+The plan and run resolve refs independently. Supply exact SHAs from the plan
+to freeze the inputs if branches may advance between commands.
+
+Integration uses Git's `merge-tree` and `commit-tree` locally. It writes
+unreferenced objects during preview, including synthetic merge commits with
+a fixed identity and timestamp. It leaves contributor refs, index and working
+files unchanged. Only committed changes are included. A conflict stops before
+runtime allocation. The resulting revision and ordered inputs are visible
+in the handoff. Use a recent Git with `--attr-source` and `--no-lazy-fetch`.
+
+## Adopt a registered project
+
+```bash
+devhub project discover /srv/checkouts/shop --json
+devhub env adopt shop --json
+devhub env adopt shop --corrections /srv/reviews/shop.json --json
+devhub env adopt shop --corrections /srv/reviews/shop.json --apply
+```
+
+Review detected Compose files, workspaces, observed ports and conflicting
+evidence. The preview lists `unresolved` decisions. The following example
+selects a committed file, the services needed by the tests and a versioned
+PostgreSQL image. Pick names and commands that exist in the application.
+
+```json
+{
+  "compose": { "files": ["ops/compose.yml"], "profiles": [], "services": ["api", "worker"] },
+  "routes": [{ "host": "api", "path": "/", "port": 8100, "service": "api", "healthPath": "/health" }],
+  "data": { "postgres": "postgres:17-alpine" },
+  "dataClients": ["api", "worker"],
+  "testServices": ["api"],
+  "steps": [{ "id": "suite", "phase": "test", "service": "api", "argv": ["bun", "test"] }]
+}
+```
+
+Explicitly set `routes: []` in JSON if there is no HTTP service. Only
+`--apply` validates the rendered Compose model and records the reviewed
+recipe against the registered project and its Git commit. Corrections live
+in the DevHub catalog. The checkout receives no file. An explicit recipe file
+of the same name wins. An unsupported setup or missing service layout needs a
+reviewed recipe before launch.
+
+Discovery uses manifest metadata, variable names and configuration evidence.
+The adoption flow does not import private `.env` values into the recipe or
+`compose.vars`. It refuses private env-file paths and inline service credentials.
+Do not place secrets in corrections, executable arguments, checked-in Compose
+files or `compose.vars`. Use file references in an explicit recipe when other
+private configuration is required.
+
 ## Portable recipes
 
 Start with the [feature CLI installation](../README.md#install-the-feature-cli).
@@ -36,11 +149,9 @@ existing application. Keep the template separate from the source checkout.
 Use synthetic data and separate credentials initialized inside each stack.
 Never put credentials in the template, commands or tracked Compose files.
 The portable command excludes local files, secret-file imports, interpolation
-variables and domain aliases. It does not import the primary database. If the
-application requires production integrations, host services, multiple browser
-origins or workers that must wait for a separate migration phase, resolve those
-requirements before using this workflow. The existing manual recipe workflow
-remains available for other setups.
+variables and custom domain suffixes. It supports named local routes and
+ordered migrations. It does not import the primary database. Use a reviewed
+local recipe when a project needs private files or host processes.
 
 ### Map the same template on each workstation
 
@@ -150,8 +261,8 @@ The two-feature run starts a disposable primary app against the source checkout 
 A project DevHub runs in Docker (created with `devhub new` or `devhub import`) needs no recipe file: `devhub env create PROJECT --feature NAME` derives one. A recipe file with the same name wins.
 
 - The feature gets a worktree of the project, started from its current `HEAD` unless `--base` says otherwise. A new project needs a first commit.
-- It runs the project's app container with its own image, dependencies volume and env file, on the `shared` level: it joins the project network to reach the shared services it already uses.
-- Postgres data is copied into a private database and role named after the feature (`dh_ef_...`). `destroy --purge-data` drops them; a plain `destroy` keeps them and lists them as `database`. The project database is never touched. MySQL and MariaDB projects are refused.
+- A mission or an explicit application profile uses private data services with empty volumes. The generated recipe selects the managed service versions and grants only the app Internet access to install dependencies. Use a reviewed recipe to define migrations or tests. MySQL and MariaDB need an explicit recipe.
+- A legacy request without a mission or profile, or an operator explicitly using `--copy-database` on a managed app, uses the original project network. It can reach shared services. PostgreSQL data is copied into a separate database and role named after the feature (`dh_ef_...`). Ordinary retirement retains that database. `destroy --purge-data` drops the copy.
 - `REDIS_PREFIX`, `MEILISEARCH_INDEX_PREFIX` and the app URL point to the feature. The app URL becomes `http://<feature>-<id>.<project>.localhost`, which answers once the proxy runs (`devhub up --with proxy`); the loopback `preview.url` works without it.
 - Each service gets 2 CPUs and 2,048 MiB, and stops after 24 hours without activity. Readiness waits for the start period of the app health check plus 30 seconds (330 seconds for a project from `devhub new`), so a first dependency install can finish. Database commands always target the local Docker Engine at `/var/run/docker.sock`, like the feature containers.
 
@@ -219,12 +330,52 @@ Version 1 includes `repositories`, `compose`, `routes`, `steps`, `shared`, `reso
 | Level | What the provider enforces |
 | --- | --- |
 | `shared` (default) | Feature-owned containers, networks and volumes. External networks and volumes listed in `shared` are allowed. |
-| `dedicated` | Same, and `shared` must be empty: the feature reaches no external network or volume. |
+| `dedicated` | No shared networks or external volumes. Outbound access requires an explicit service exception. |
 | `hardened` | `dedicated`, plus every service drops all capabilities except those listed for it in `capabilities` (Docker default set only), runs with `no-new-privileges`, runs as the host user when it mounts a worktree writably (any other user there is refused), and sits on internal networks without Internet access. Services listed in `internet` keep a route out. The preview gateway alone joins a network that publishes its loopback port. |
 
 `hardened` limits mistakes in trusted code. It shares the host kernel and is no boundary for hostile code. Images that need root at startup, such as the official PostgreSQL image, need their capabilities listed, for example `"capabilities": {"postgres": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]}`. Files baked into an image as root with mode 0600 cannot be read by the host user: mount the worktree code instead.
 
 The deployment Compose fixture deliberately declares a fixed host port and a fixed database volume name. The database recipe waits for the permanent TCP listener, migrates a table and seeds one row safely. DevHub removes published app ports, adds its loopback preview gateway, and assigns the managed volume a name scoped to each feature. The PostgreSQL volume keeps each environment's data separate. Caddy uses a feature-owned network common to the routed services when available. It uses a dedicated feature ingress network when those services are on separate networks.
+
+### Resource and startup controls
+
+The [parallel mission template](../data/examples/agent-mission.v1.json)
+has two browser origins, an API, a worker, a bootstrap runner and five private
+services. [Exercise it on an authorized host](mission-acceptance.md).
+
+- `data` maps supported service names to versioned images. Keys are also
+  Docker DNS names. Do not define another service of the same name in Compose.
+  PostgreSQL, Redis, RabbitMQ, Meilisearch and Mailpit receive separate named
+  volumes and an internal network. `dataClients` limits the services that
+  receive connection settings. Omitting it selects all application services.
+  Generated credentials are private files per environment. They survive
+  stop and restart and are removed on retirement. Use stop to keep the runtime
+  resumable. Retained volumes alone do not retain their access configuration.
+- `bootstrapServices` lists the services required before installation,
+  migrations and seed operations. Private data services join that list
+  automatically. Configure a long-running runner there for any bootstrap
+  command that should precede the app. After those steps, DevHub starts the
+  remaining services. A recipe without either field keeps the original startup
+  order. `testServices` must include all step services and their dependencies.
+  Without it the test profile selects services referenced by steps and bootstrap.
+- A route's optional `host` is a short lowercase label. For `api` the local
+  name looks like `api-login-1a2b3c4d.localhost`. Start the proxy profile for
+  named hosts. Distinct host labels can serve the same path. Use
+  `"origins": {"web": {"API_ORIGIN": "api"}}` to pass the generated browser
+  origin into the web service. Inside Compose, use service DNS for internal
+  calls. See [native callbacks](native-missions.md) for a host process.
+- `resources.cpus` and `memoryMiB` supply missing per-service limits.
+  Explicit Compose caps are retained. The lower limit wins if a model supplies
+  two. `resources.pids` defaults to 512. The optional
+  `resources.budget` has `cpus` and `memoryMiB` for the whole environment,
+  including data, native services and the gateway. Exceeding a total returns
+  `capacity_cpu` or `capacity_memory` before startup.
+- A dedicated or hardened stack uses internal Docker networks. Only services in
+  `internet` gain an additional route out. Dedicated recipes can explicitly
+  allow named callers in `hostAccess`. The renderer rejects unapproved host
+  aliases and reports variables pointing at shared infrastructure by name.
+  These controls are for trusted code. They do not prove packet-level isolation
+  from the host or other processes sharing its kernel.
 
 ## Start, stop and remove
 
@@ -238,9 +389,9 @@ The deployment Compose fixture deliberately declares a fixed host port and a fix
 
 Run `devhub env timer-install` to write, enable and start the systemd user timer. It runs `env reconcile` once per minute and inherits the paths and limits configured in the installation command. Check it with `systemctl --user status devhub-feature-reconcile.timer` and read its run output with `journalctl --user -u devhub-feature-reconcile.service`. Keep the user manager running between SSH logins with `loginctl enable-linger "$USER"` if your administrator permits it. Run `systemctl --user disable --now devhub-feature-reconcile.timer` to stop periodic reconciliation.
 
-Idle time uses the last lifecycle operation, `exec` or `test`. View and status requests leave the activity timestamp as recorded. The timer skips environments with active operations. Idle stop retains worktrees, branches and database data. If a stop or its preview route update fails, reconciliation inspects the current resources and retries the stop. The provider supports live stop/start. Pause, snapshots, strict disk quotas and remote Docker contexts are unsupported.
+Idle eligibility defaults to 24 hours after the last lifecycle operation, `exec` or `test`. Set `idleMinutes` to override it. Opening a page, polling status, reading logs or typing in a checkout does not renew activity. `idle.eligibleAt` marks eligibility. The server checks every 15 minutes while running. The CLI status checks the optional one-minute timer separately. An inactive or unknown timer cannot guarantee a stop time. The timer skips environments with active operations. Idle stop retains worktrees, branches and database data. If a stop or its preview route update fails, reconciliation inspects the current resources and retries the stop. The provider supports live stop/start. Pause, snapshots, strict disk quotas and remote Docker contexts are unsupported.
 
-The defaults are five active environments, two concurrent build or bootstrap operations, and 2,048 MiB free on each relevant filesystem. Override them in the DevHub process with `DEVHUB_FEATURE_MAX_ACTIVE`, `DEVHUB_FEATURE_MAX_BUILDS` and `DEVHUB_FEATURE_MIN_FREE_MIB`. Use the same settings for the CLI, controller and timer. Each selected service, including Caddy, gets the recipe's CPU and RAM cap. Docker logs rotate at 10 MB per file and three files per container. DevHub also keeps a bounded operation log.
+The defaults are five active environments, two concurrent build or bootstrap operations, and 2,048 MiB free on each relevant filesystem. Override them in the DevHub process with `DEVHUB_FEATURE_MAX_ACTIVE`, `DEVHUB_FEATURE_MAX_BUILDS` and `DEVHUB_FEATURE_MIN_FREE_MIB`. Use the same settings for the CLI, controller and timer. Git-only missions consume no active Docker slots. Docker logs rotate at 10 MB per file and three files per container. DevHub also keeps a bounded operation log.
 
 ## Preview and DNS troubleshooting
 
@@ -271,6 +422,12 @@ Run the CLI on the Ubuntu Docker host, either directly or over SSH. Machine clie
 
 | Intent | CLI |
 | --- | --- |
+| Resolve inputs without launching | `devhub env plan PROJECT --mission TICKET --profile tests --json` |
+| Adopt an existing application | `devhub env adopt PROJECT [--corrections FILE] [--apply] --json` |
+| Attach and locate work | `devhub env attach --here --mission TICKET --json`, `devhub env handoff --here --json` |
+| Combine commits | `devhub env integrate PROJECT --mission TICKET --merge NAME=REF --json` |
+| Recover a failed launch or teardown | `devhub env resume ID [--retry-step STEP] --json` |
+| Plan a disposable guest | `devhub env machine --help` and the [pvecli guide](mission-vm.md) |
 | Bind an existing project (CLI only) | `devhub env bind ID TEMPLATE --repo NAME=PATH... [--apply] --json` |
 | Discover recipes and environment IDs | `devhub env recipes --json`, `devhub env list --json` |
 | Create and start | `devhub env create PROJECT --feature NAME --idempotency-key KEY --json` |
@@ -290,9 +447,15 @@ A successful response uses `{"version":1,"data":...}`. A rejected request uses `
 
 Create and start wait for initial checks. While a command is running, a separate `list` or `status` request can report its ID and `operation.step`. `desired` represents the requested lifecycle state. `observed`, `resources.containers[].health`, `observationError`, and `operation.state` report the latest observation and operation. After an interruption, run reconcile and inspect status. Bootstrap install, migrate and seed steps keep their completion state. A manual step whose side effects are uncertain requires checking its effects before `start --retry-step STEP`.
 
-A create retry with the same key returns the existing environment. If its allocation or launch was interrupted, the result reports `operation.state` as `interrupted`. Inspect the environment and use `devhub env start ID` to resume.
+A create retry with the same key returns the existing environment. If its allocation or launch was interrupted, the result reports `operation.state` as `interrupted`. Inspect the environment and run `devhub env resume ID`. The operator CLI can also
+resume a failed removal with its original purge and worktree options. Check the
+operation and its approval first. A scoped MCP session can retry startup, while
+purge, force and resuming a deletion remain outside its tools.
 
-The paired loopback controller uses `/api/v1/environments`. GET lists, POST creates, and GET or DELETE on `/:id` reads or removes. POST to `/:id/start`, `stop`, `exec`, `test` and `preview` uses JSON bodies. GET `/:id/logs?service=api&tail=100` reads logs. Create accepts the idempotency key in the request body or `Idempotency-Key` header. Use the existing DevHub session and Origin controls. Host-level timer installation stays on the CLI.
+The paired loopback controller uses `/api/v1/environments`. GET lists, POST creates, and GET or DELETE on `/:id` reads or removes. POST to `/:id/start`, `stop`, `exec`, `test` and `preview` uses JSON bodies. GET `/:id/logs?service=api&tail=100` reads logs. Create accepts optional `mission`, `profile` and `newBranch` fields and the idempotency
+key in the request body or `Idempotency-Key` header. The panel omits unused options.
+An older server may omit idle state and named URLs. Treat missing status as unknown.
+Host paths, native approval, managed database copying and guest management are CLI options. Use the existing DevHub session and Origin controls. Host-level timer installation stays on the CLI.
 
 ## Bootstrap and Git troubleshooting
 

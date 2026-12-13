@@ -88,29 +88,7 @@ DevHub-managed worktree is part of the task.
 
 ## Optional Claude Code skill
 
-To install this example for a project, copy the following content into its
-`.claude/skills/devhub-mission/SKILL.md`. The client registration above
-supplies the project and mission.
-
-```markdown
----
-name: devhub-mission
-description: Use when a task needs a separate DevHub checkout, declared tests, or an application preview.
----
-
-Call projects_list to confirm the assigned mission. Skip feature creation when
-the current checkout is sufficient and the task needs no services.
-
-Use feature_handoff to recover an existing feature. For a new feature, choose
-code, tests, or application according to the task. Call feature_plan before
-feature_create. Keep the same create key when retransmitting the same request.
-
-Edit the returned worktree. Run the recipe tests with feature_test or the
-requested test command with feature_exec in its service container. Report the
-checks that ran and the URLs from feature_status. Read the operation log before
-retrying an interrupted step.
-
-When the task calls for teardown, use feature_destroy. Preserve branches and
-data. Request separate operator approval through the CLI for data purge or
-forced removal.
-```
+The [example skill](../data/examples/devhub-mission/SKILL.md) is ready to copy
+into the target project's `.claude/skills/devhub-mission/SKILL.md` when you
+choose to install it. The client registration supplies the project and mission.
+No skill or client configuration is installed by DevHub.
