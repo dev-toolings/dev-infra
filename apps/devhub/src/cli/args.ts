@@ -89,6 +89,7 @@ export type ParsedCommand =
       changeId: string;
     } & JsonOption)
   | ({ command: "env"; action: "list" | "doctor" | "reconcile" | "recipes" | "timer-install" } & JsonOption)
+  | ({ command: "env"; action: "bind"; id: string; template: string; repositories: Record<string, string>; apply: boolean } & JsonOption)
   | ({ command: "env"; action: "create"; project: string; feature: string; refs: Record<string, string>; branches: Record<string, string>; build: boolean; idempotencyKey?: string } & JsonOption)
   | ({ command: "env"; action: "status" | "stop" | "test"; id: string } & JsonOption)
   | ({ command: "env"; action: "start"; id: string; build?: boolean; retryStep?: string } & JsonOption)
@@ -137,6 +138,7 @@ const USAGE = [
   "  project remove ID | status ID | start|stop|restart|check ID",
   "      [--component ID,...]... | logs ID [--component ID] [--limit N]",
   "      [--cursor N] [--follow]",
+  "  env bind ID TEMPLATE --repo NAME=PATH... [--apply]",
   "  env list | create PROJECT [FEATURE] [--feature FEATURE] [--base REF] [--ref NAME=REF]...",
   "      [--branch NAME=BRANCH]... [--build] [--idempotency-key KEY]",
   "      status|start|stop|destroy|logs|exec|test|preview ID",
@@ -201,7 +203,8 @@ const COMMAND_USAGE: Record<string, string> = {
   "project check": "Usage: devhub project check ID [--component ID,...]... [--json]",
   "project status": "Usage: devhub project status ID [--json]",
   "project logs": "Usage: devhub project logs ID [--component ID] [--limit 1..1000] [--cursor N] [--follow] [--json]",
-  env: "Usage: devhub env <list|create|status|start|stop|destroy|logs|exec|test|preview|reconcile|doctor|recipes|timer-install>",
+  env: "Usage: devhub env <bind|list|create|status|start|stop|destroy|logs|exec|test|preview|reconcile|doctor|recipes|timer-install>",
+  "env bind": "Usage: devhub env bind ID TEMPLATE --repo NAME=PATH... [--apply] [--json]\nPreview a hardened local recipe. Repeat --repo for each repository. Only --apply writes a recipe.",
   "env create": "Usage: devhub env create PROJECT [FEATURE] [--feature FEATURE] [--base REF] [--ref NAME=REF]... [--branch NAME=BRANCH]... [--build] [--idempotency-key KEY] [--json]",
   "env start": "Usage: devhub env start ID [--build] [--retry-step STEP] [--json]",
   "env exec": "Usage: devhub env exec ID --service SERVICE [--timeout SECONDS] [--json] -- COMMAND...",
@@ -627,19 +630,16 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
   if (command === "env") {
     if (!rest[0] || isHelpToken(rest[0])) return makeHelp([command]);
     const [action, ...args] = rest;
-    ensureKnownAction(command, action!, ["list", "create", "status", "start", "stop", "destroy", "logs", "exec", "test", "preview", "reconcile", "doctor", "recipes", "timer-install"]);
+    ensureKnownAction(command, action!, ["bind", "list", "create", "status", "start", "stop", "destroy", "logs", "exec", "test", "preview", "reconcile", "doctor", "recipes", "timer-install"]);
     if (containsHelp(args)) return makeHelp([command, action!]);
     if (["list", "doctor", "reconcile", "recipes", "timer-install"].includes(action!)) {
       const parsed = collectOptions(args, {}); noPositionals(parsed);
       return { command, action: action as "list" | "doctor" | "reconcile" | "recipes" | "timer-install", json: parsed.json };
     }
-    if (action === "create") {
-      const parsed = collectOptions(args, { feature: { kind: "value" }, base: { kind: "value" }, ref: { kind: "value", repeat: true }, branch: { kind: "value", repeat: true }, build: { kind: "boolean" }, "idempotency-key": { kind: "value" } });
-      if (parsed.positionals.length < 1 || parsed.positionals.length > 2) usageError("Expected a project ID and optional feature name.");
-      const [project, positionalFeature] = parsed.positionals;
-      const optionFeature = stringValue(parsed, "feature");
-      if (positionalFeature !== undefined && optionFeature !== undefined) usageError("Give the feature name once, either positionally or with --feature.");
-      const feature = positionalFeature ?? optionFeature ?? usageError("A feature name is required (use --feature FEATURE).");
+    if (action === "create" || action === "bind") {
+      const parsed = collectOptions(args, action === "bind"
+        ? { repo: { kind: "value", repeat: true }, apply: { kind: "boolean" } }
+        : { feature: { kind: "value" }, base: { kind: "value" }, ref: { kind: "value", repeat: true }, branch: { kind: "value", repeat: true }, build: { kind: "boolean" }, "idempotency-key": { kind: "value" } });
       const pairs = (name: string) => {
         const values = parsed.values.get(name);
         const entries = values === undefined ? [] : Array.isArray(values) ? values : [values];
@@ -655,6 +655,16 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
         }
         return Object.fromEntries(mapped);
       };
+      if (action === "bind") {
+        const [id, template] = exactPositionals(parsed, 2, "a recipe ID and a template file");
+        if (!parsed.values.has("repo")) usageError("Map each repository with --repo NAME=PATH.");
+        return { command, action, id: id!, template: template!, repositories: pairs("repo"), apply: parsed.flags.has("apply"), json: parsed.json };
+      }
+      if (parsed.positionals.length < 1 || parsed.positionals.length > 2) usageError("Expected a project ID and optional feature name.");
+      const [project, positionalFeature] = parsed.positionals;
+      const optionFeature = stringValue(parsed, "feature");
+      if (positionalFeature !== undefined && optionFeature !== undefined) usageError("Give the feature name once, either positionally or with --feature.");
+      const feature = positionalFeature ?? optionFeature ?? usageError("A feature name is required (use --feature FEATURE).");
       const refs = pairs("ref"), branches = pairs("branch"), base = stringValue(parsed, "base");
       if (base !== undefined) {
         if (Object.hasOwn(refs, "*")) usageError("--base cannot be combined with --ref *=REF.");

@@ -72,6 +72,12 @@ describe("runCli", () => {
     process.stderr.write = stderrWrite;
   });
 
+  it("reports an older feature provider without persisting or starting anything", async () => {
+    capture(); const { services } = fixture();
+    expect(await runCli(["env", "bind", "demo", "team.json", "--repo", "app=/checkout", "--apply", "--json"], services, options)).toBe(1);
+    expect(JSON.parse(output)).toMatchObject({ version: 1, error: { code: "unsupported" } });
+  });
+
   it("handles root add, list, and remove", async () => {
     capture(); const { services } = fixture();
     expect(await runCli(["root", "add", "/tmp/work", "--label", "work"], services, options)).toBe(0);

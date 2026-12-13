@@ -1,3 +1,4 @@
+# This is the shared stack. Portable feature recipes use their own project Compose files.
 x-logging: &shared-logging
   driver: json-file
   options:

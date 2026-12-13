@@ -7,7 +7,7 @@ import { gitRun } from "../git";
 import { redactLogLine, redactOutput as redactCommandOutput, redactText } from "../operations/logger";
 import { emptyResources, FeatureDocker, hostExecutor } from "./docker";
 import { featureLock } from "./lock";
-import { inside, listRecipes, readRecipe, recipeId } from "./recipe";
+import { inside, listRecipes, readRecipe, readRecipeFile, recipeError, recipeId } from "./recipe";
 import { renderCompose, verifyComposePaths } from "./compose";
 import { prepareProject, projectRecipe, purgeProjectDatabase } from "./project";
 import { installFeatureTimer } from "./timer";
@@ -107,6 +107,54 @@ export class Environments {
     return existsSync(path) ? directory(path) : path;
   }
   recipes() { return listRecipes(this.recipeDirectory); }
+  /** Map a reviewed, self-contained template without creating worktrees or running Compose. */
+  async bindRecipe(id: string, template: string, paths: Record<string, string>, apply: boolean) {
+    if (!recipeId.test(id)) recipeError("Use a lowercase recipe ID starting with a letter (letters, digits and hyphens, up to 48 characters)");
+    const dir = this.recipeDirectory, path = join(dir, id + ".json");
+    const conflict = () => fail("A recipe or project already uses this ID. Choose another recipe ID.", "recipe_conflict");
+    if (existsSync(path) || this.options.catalog.listProjects().some((project) => project.id === id)) conflict();
+    const recipe = readRecipeFile(resolve(template), "template");
+    if (recipe.isolation !== "hardened" || recipe.internet.length || recipe.previewDomain) {
+      recipeError("Use hardened isolation, local preview routes and no Internet exceptions for a portable recipe");
+    }
+    if (recipe.localFiles.length || Object.keys(recipe.compose.secretFiles).length || Object.keys(recipe.compose.vars).length) {
+      recipeError("Portable recipes cannot import local files, secret files or interpolation variables. Use private data inside the feature.");
+    }
+    const services = recipe.compose.services;
+    if (!recipe.routes.some((route) => route.healthPath) || !recipe.steps.some((step) => step.phase === "test")) {
+      recipeError("Provide a preview route with healthPath and a test step");
+    }
+    for (const { service } of [...recipe.routes, ...recipe.steps]) {
+      if (!services.includes(service)) recipeError(`Select ${service} in compose.services before binding its route or step`);
+    }
+    for (const name of Object.keys(paths)) {
+      if (!Object.hasOwn(recipe.repositories, name)) recipeError(`Unknown repository mapping: ${name}`);
+    }
+    const repositories = [];
+    for (const [name, repo] of Object.entries(recipe.repositories)) {
+      if (!Object.hasOwn(paths, name)) recipeError(`Missing --repo ${name}=PATH`);
+      repo.path = this.options.catalog.assertAllowedPath(resolve(paths[name]!));
+      if (inside(repo.path, dir)) recipeError("Put DEVHUB_RECIPE_DIR outside the source checkouts");
+      const sha = await this.resolveCheckout(name, repo.path, repo.ref);
+      for (const file of recipe.compose.files.filter((item) => item.repository === name)) {
+        await this.gitRequired(repo.path, ["rev-parse", "--verify", "--end-of-options", sha + ":" + file.path],
+          `Missing Compose file ${file.path} in ${name} at the selected ref`);
+      }
+      repositories.push({ name, ...repo, sha });
+    }
+    if (apply) {
+      directory(dir, true);
+      const json = JSON.stringify(recipe, null, 2) + "\n";
+      if (Buffer.byteLength(json) > 128 * 1024) recipeError("Mapped recipe exceeds 128 KiB");
+      try { writeFileSync(path, json, { flag: "wx", mode: 0o600 }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") conflict();
+        throw error;
+      }
+    }
+    return { id, applied: apply, path, repositories, services, routes: recipe.routes, isolation: recipe.isolation,
+      steps: recipe.steps.map(({ id, phase, service }) => ({ id, phase, service })) };
+  }
   /** A recipe file wins; otherwise a project DevHub runs in Docker gets a recipe derived from it. */
   private recipe(name: string): Recipe {
     // A project ID can take forms a recipe ID cannot (my_app): only a valid recipe ID is looked up as a file.
@@ -262,6 +310,13 @@ export class Environments {
     return result.stdout.trim();
   }
 
+  private async resolveCheckout(name: string, source: string, ref: string): Promise<string> {
+    if (await this.gitRequired(source, ["rev-parse", "--show-toplevel"], "Cannot identify source Git checkout") !== source) fail(`Repository ${name} must point to the checkout root`, "invalid_ref");
+    if (typeof ref !== "string" || !ref || ref.length > 4096 || /[\0\r\n]/.test(ref)) fail("Invalid Git reference", "invalid_ref", 400);
+    const sha = await this.gitRequired(source, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], `Cannot resolve requested commit for repository ${name}. Check the ref, and commit at least once in a new repository.`);
+    if (!gitId.test(sha)) fail("Git did not return a commit ID", "git_failed");
+    return sha;
+  }
   private async resolveRepos(id: string, recipe: Recipe, root: string, input: CreateEnvironment): Promise<EnvironmentRepo[]> {
     const repos: EnvironmentRepo[] = [];
     for (const key of [...Object.keys(input.refs ?? {}).filter((key) => key !== "*"), ...Object.keys(input.branches ?? {})]) {
@@ -270,14 +325,11 @@ export class Environments {
     for (const [name, specification] of Object.entries(recipe.repositories)) {
       const source = this.options.catalog.assertAllowedPath(specification.path);
       if (inside(root, source) || inside(source, root)) fail("A source repository overlaps the dedicated feature worktree root", "unsafe_path");
-      if (await this.gitRequired(source, ["rev-parse", "--show-toplevel"], "Cannot identify source Git checkout") !== source) fail(`Repository ${name} must point to the checkout root`, "invalid_ref");
       const attached = input.branches?.[name];
       if (attached && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(attached)) fail("Invalid existing branch name", "invalid_ref", 400);
       const branch = attached || "devhub/" + id + "/" + name;
       const ref = input.refs?.[name] ?? (attached ? "refs/heads/" + attached : input.refs?.["*"] ?? specification.ref);
-      if (typeof ref !== "string" || !ref || ref.length > 4096 || /[\0\r\n]/.test(ref)) fail("Invalid Git reference", "invalid_ref", 400);
-      const sha = await this.gitRequired(source, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], `Cannot resolve requested commit for repository ${name}. Check the ref, and commit at least once in a new repository.`);
-      if (!gitId.test(sha)) fail("Git did not return a commit ID", "git_failed");
+      const sha = await this.resolveCheckout(name, source, ref);
       if (attached && sha !== await this.gitRequired(source, ["rev-parse", "--verify", "--end-of-options", "refs/heads/" + attached + "^{commit}"], `Existing branch for ${name} was not found`)) fail("The existing branch and the requested reference resolve to different commits", "branch_conflict");
       repos.push({ name, source, path: join(root, id, name), ref, sha, branch, attach: !!attached, prepared: false });
     }

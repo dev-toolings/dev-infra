@@ -264,6 +264,7 @@ Commands:
   new <stack> <name> --root <path>     Create a project, in Docker or native mode
   presets                             List supported project presets
   versions                            Check pinned versions for end of life and CVEs (needs Go)
+  env bind ID TEMPLATE --repo NAME=PATH... [--apply]  Map a recipe to local checkouts
   env create|list|status|start|stop|destroy  Isolated Compose environments per feature
   env --help                          Idempotency, preview, logs, exec, test, reconcile and JSON
   exec <project> -- <command>         Run a command in the app container of a Docker project

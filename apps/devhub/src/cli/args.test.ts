@@ -238,6 +238,17 @@ test("exec, proxy and mcp commands parse", () => {
   expect(parseCliArgs(["mcp"])).toEqual({ command: "mcp" });
 });
 
+test("binding a recipe previews by default and maps each repository exactly once", () => {
+  const args = ["env", "bind", "demo", "team.json", "--repo", "app=/path with spaces"];
+  expect(parseCliArgs(args)).toMatchObject({ action: "bind", id: "demo", template: "team.json", apply: false, repositories: { app: "/path with spaces" } });
+  expect(parseCliArgs([...args, "--repo", "api=/a=b", "--apply", "--json"])).toMatchObject({
+    repositories: { app: "/path with spaces", api: "/a=b" }, apply: true, json: true,
+  });
+  expect(() => parseCliArgs(args.slice(0, 4))).toThrow("--repo");
+  expect(() => parseCliArgs([...args, "--repo", "app=/other"])).toThrow("cannot repeat");
+  expect(() => parseCliArgs([...args, "--build"])).toThrow("Unknown option");
+});
+
 test("environment CLI parses feature refs, attached branches, and bounded operations", () => {
   expect(parseCliArgs(["env", "exec", "ef-demo", "--service", "api", "--json", "--", "printenv", "--quiet"])).toEqual({ command: "env", action: "exec", id: "ef-demo", service: "api", timeout: undefined, argv: ["printenv", "--quiet"], json: true });
   expect(parseCliArgs(["env", "logs", "ef-demo", "--service", "api", "--tail", "25"])).toEqual({ command: "env", action: "logs", id: "ef-demo", service: "api", tail: 25, json: false });

@@ -93,6 +93,11 @@ export interface Environment {
 
 export interface EnvironmentsPort {
   recipes(): { id: string }[];
+  bindRecipe?(id: string, template: string, repositories: Record<string, string>, apply: boolean): Promise<{
+    id: string; applied: boolean; path: string; isolation: Recipe["isolation"];
+    repositories: { name: string; path: string; ref: string; sha: string }[];
+    services: string[]; routes: Recipe["routes"]; steps: Pick<Recipe["steps"][number], "id" | "phase" | "service">[];
+  }>;
   create(input: CreateEnvironment): Promise<Environment>;
   list(): Environment[];
   status(id: string): Promise<Environment>;

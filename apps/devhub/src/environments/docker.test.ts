@@ -42,6 +42,22 @@ function resourceResult(argv: string[], caseName: string): { code: number; stdou
   return { code: 0, stdout: "", stderr: "" };
 }
 
+test("Docker 29 omits Health for services without a health check", async () => {
+  const run: Executor = async (argv) => {
+    const result = resourceResult(argv, "container");
+    if (argv[1] === "container" && argv[2] === "inspect") {
+      if (argv[4]!.includes(".State.Health")) return { code: 1, stdout: "", stderr: 'map has no entry for key "Health"' };
+      expect(argv[4]).toContain('index .State "Health"');
+      result.stdout = result.stdout.replace("other-feature", environment.id);
+    }
+    return result;
+  };
+  const { containers } = await new FeatureDocker(run, "/infra").inspect(environment);
+  expect(containers).toHaveLength(1);
+  expect(containers[0]).toMatchObject({ service: "api", state: "running" });
+  expect(containers[0]?.health).toBeUndefined();
+});
+
 for (const caseName of ["container", "volume", "network"] as const) {
   test(`inspection rejects a ${caseName} with mismatched feature ownership before it can be removed`, async () => {
     const calls: string[][] = [];

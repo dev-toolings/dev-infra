@@ -1,0 +1,40 @@
+services:
+  app:
+    image: adminer:5.4.2@sha256:983261ecc40a4aaf11e25aeda8ef821f5a43a9f024b3967c81cbcc0e6ce43ba3
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      # Only this disposable marker is writable. Hardened worktree mounts run as their owner.
+      - ./branch.txt:/var/www/html/branch.txt
+      - login:/run/local-login:ro
+    ports:
+      - "127.0.0.1::8080"
+  db:
+    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    environment:
+      POSTGRES_DB: example
+      POSTGRES_PASSWORD_FILE: /run/local-login/password
+    # Each Compose project initializes its own disposable login, never a host credential.
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        if [ ! -s /run/local-login/password ]; then
+          cat /proc/sys/kernel/random/uuid > /run/local-login/password
+          chmod 0444 /run/local-login/password
+        fi
+        exec docker-entrypoint.sh postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - login:/run/local-login
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "example"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  pgdata: {}
+  login: {}

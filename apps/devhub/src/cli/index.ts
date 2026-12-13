@@ -218,6 +218,10 @@ export async function runCli(argv: string[], services: AppServices, options: Cli
         switch (command.action) {
           case "list": result = environments.list(); break;
           case "recipes": result = environments.recipes(); break;
+          case "bind":
+            if (!environments.bindRecipe) throw new DevHubError("Update DevHub to bind a local recipe", "unsupported", 400);
+            result = await environments.bindRecipe(command.id, command.template, command.repositories, command.apply);
+            break;
           case "doctor": result = await environments.doctor(); break;
           case "reconcile": result = await environments.reconcile(); break;
           case "timer-install": result = await environments.installTimer(); break;

@@ -19,7 +19,10 @@ ZSH_SNIPPET_DIR="$HOME/.config/devhub"
 ZSH_SNIPPET_FILE="$ZSH_SNIPPET_DIR/devhub.zsh"
 ZSHRC_FILE="$HOME/.zshrc"
 
-mkdir -p "$HOME/.local/bin" "$ZSH_SNIPPET_DIR"
+if [[ -e "$TARGET_BIN" && ! -L "$TARGET_BIN" ]]; then
+  echo "Existing CLI at $TARGET_BIN is not a symlink. Move it explicitly before installing." >&2
+  exit 1
+fi
 
 if ! command -v bun >/dev/null 2>&1; then
   echo "Bun is required. Install it for your user with: curl -fsSL https://bun.sh/install | bash" >&2
@@ -27,6 +30,7 @@ if ! command -v bun >/dev/null 2>&1; then
 fi
 
 (cd "$REPO_DIR" && bun install --frozen-lockfile)
+mkdir -p "$HOME/.local/bin" "$ZSH_SNIPPET_DIR"
 
 if [ ! -f "$REPO_DIR/.env" ] && [ -f "$REPO_DIR/.env.example" ]; then
   cp "$REPO_DIR/.env.example" "$REPO_DIR/.env"
@@ -36,18 +40,9 @@ fi
 ln -sfn "$DEVHUB_BIN" "$TARGET_BIN"
 chmod +x "$DEVHUB_BIN"
 
-cat > "$ZSH_SNIPPET_FILE" <<'ZSH'
-# Shared Docker Dev Hub shortcuts
-
-function devhub() {
-  "$HOME/.local/bin/devhub" "$@"
-}
-
-alias dh='devhub'
-alias dhup='devhub up'
-alias dhps='devhub ps'
-alias dhdown='devhub down'
-ZSH
+if [[ ! -e "$ZSH_SNIPPET_FILE" && ! -L "$ZSH_SNIPPET_FILE" ]]; then
+  cp "$REPO_DIR/data/scripts/devhub.zsh" "$ZSH_SNIPPET_FILE"
+fi
 
 SOURCE_LINE='[ -f "$HOME/.config/devhub/devhub.zsh" ] && source "$HOME/.config/devhub/devhub.zsh"'
 if [ -f "$ZSHRC_FILE" ] && ! grep -Fq "$SOURCE_LINE" "$ZSHRC_FILE"; then
@@ -55,4 +50,4 @@ if [ -f "$ZSHRC_FILE" ] && ! grep -Fq "$SOURCE_LINE" "$ZSHRC_FILE"; then
 fi
 
 echo "Installed devhub -> $TARGET_BIN"
-echo "Next: source ~/.zshrc && devhub up"
+echo "For feature environments: make check-install"

@@ -9,6 +9,123 @@ Feature environments give each Git feature branch a separate Compose project, se
 - Git is available, and the user running DevHub can read the source repositories and write the selected worktree directory.
 - Available disk space and memory are sufficient for the recipe resource limits and container images.
 
+## Portable recipes
+
+Start with the [feature CLI installation](../README.md#install-the-feature-cli).
+Use a trusted application that already runs in Compose. A good first project
+has one HTTP origin, an optional API under a path, and its own PostgreSQL
+service with a named volume. It can start on empty data and run offline after
+images have been obtained. Each developer needs a local Git checkout with the
+requested commits. The main app can stay running.
+
+### Prepare once
+
+Review the application's Compose files and the commands in the template
+before using them. Share a [version 1 template](../data/examples/adminer.v1.json)
+with repository names and placeholder absolute paths. Adapt these fields to the
+existing application. Keep the template separate from the source checkout.
+
+| Field | What to verify |
+| --- | --- |
+| `repositories` | One entry per checkout. A ref such as `HEAD` is resolved locally at creation. Use a commit ID for a fixed base. |
+| `compose` | Use committed relative file paths and list every selected service, including dependencies. Keep PostgreSQL data in a named volume. |
+| `routes` | Use container ports. Include a working application `healthPath` and use relative browser links. |
+| `steps` | Include a `test` step that actually exercises the application. Test commands need `timeout` in the target image. |
+| `isolation` | Set `hardened`. Keep external networks, external volumes and runtime Internet exceptions empty. |
+
+Use synthetic data and separate credentials initialized inside each stack.
+Never put credentials in the template, commands or tracked Compose files.
+The portable command excludes local files, secret-file imports, interpolation
+variables and domain aliases. It does not import the primary database. If the
+application requires production integrations, host services, multiple browser
+origins or workers that must wait for a separate migration phase, resolve those
+requirements before using this workflow. The existing manual recipe workflow
+remains available for other setups.
+
+### Map the same template on each workstation
+
+The following example assumes a compatible checkout at `$HOME/code/shop`
+and a reviewed template in the current directory. Approve only the required
+folder, once. Repeat `--repo NAME=PATH` for every repository, including any
+deployment repository. Map a different path on each machine as needed.
+
+```bash
+devhub root add "$HOME/code/shop" --label shop
+devhub env bind shop-demo ./shop.v1.json --repo app="$HOME/code/shop" --json
+devhub env bind shop-demo ./shop.v1.json --repo app="$HOME/code/shop" --apply --json
+devhub env recipes --json
+```
+
+Check the source paths, refs, resolved commits, services, routes and test IDs
+in the preview. It creates no recipe, worktree or container. Apply repeats the
+checks and creates a private file under `$DEVHUB_RECIPE_DIR` or the DevHub
+state directory's `recipes/` folder. Choose a new ID if one already exists.
+The checkout is unchanged. The full Compose model is validated on creation
+before any containers start. A preview alone cannot establish runtime readiness.
+
+### Run, check and recover
+
+Use a fresh request key per branch. Keep each key for retries of that exact
+request. Run these commands in Bash with jq. Change the refs to commits
+available in your checkout.
+
+```bash
+set -euo pipefail
+run_id="$(date +%s)-$$"
+alpha="$(devhub env create shop-demo --feature alpha --base HEAD --idempotency-key "$run_id-a" --json | jq -er .data.id)"
+beta="$(devhub env create shop-demo --feature beta --base HEAD --idempotency-key "$run_id-b" --json | jq -er .data.id)"
+for id in "$alpha" "$beta"; do
+  devhub env status "$id" --json | jq '.data | {observed, repos, preview}'
+  devhub env test "$id" --json
+done
+devhub env stop "$alpha"
+devhub env start "$alpha"
+devhub env preview "$alpha" --json
+```
+
+Use the returned worktree paths for edits. Confirm that each URL serves the
+expected branch and each database sees only its own test rows. Check the
+original app too. If the terminal disconnects, repeat the same create command
+with the **original key**. A replay returns the same ID. For an interrupted
+operation, inspect `devhub env logs ID --service operation` and resume with
+`devhub env start ID`. A failed operation may still have allocated resources.
+Use `devhub env list --json` to locate the ID. A changed request needs a new key.
+
+When finished, `devhub env stop ID` keeps a restartable environment.
+`devhub env destroy ID` retires it and keeps worktrees, branches and volumes.
+Check the retained inventory. If no scheduler runs, stop manually. See
+[lifecycle and idle stop](#start-stop-and-remove).
+
+### Reproduce the Adminer handoff
+
+The [reference Compose app](../data/examples/adminer/compose.yml) runs
+Adminer and PostgreSQL from pinned images. A private login is generated in
+each project's own volume. The single writable marker file lets the hardened
+app run as the owner of the Git worktree. Files created with mode 0600 may be
+unreadable to an image's default user on a read-only mount.
+
+On an authorized local Docker host, from the extracted candidate, cache
+the application images once if needed, then run the check:
+
+```bash
+docker compose --env-file /dev/null -f data/examples/adminer/compose.yml pull
+DEVHUB_TEST_CLI="$HOME/.local/bin/devhub" python3 tests/feature-handoff.py
+```
+
+The check requires Python 3, the reference images cached locally and enough
+Docker bridge subnets for the primary and both branches. It runs the original
+app, interrupts an allocation, replays the same request, checks both HTTP
+markers and app-to-database connections, verifies SQL isolation and a restart,
+and proves dirty-file protection and normal retention. It purges **only its
+own disposable volumes** at exit. Failed runs keep their temporary directory
+for diagnosis. Two independent homes and checkout paths on one host exercise
+portability. A second physical workstation and browser acceptance are separate
+checks. A first run can also download the pinned Caddy image. Record cold
+installation time separately from the warm branch timings. The primary
+measurement covers one ordinary Compose start, not a manual two-branch setup.
+
+## Existing integration fixtures
+
 Run the fixture on a development Docker host. It creates and removes local containers, networks, volumes, worktrees and fixture images.
 
 ## Run the integration fixture
@@ -154,6 +271,7 @@ Run the CLI on the Ubuntu Docker host, either directly or over SSH. Machine clie
 
 | Intent | CLI |
 | --- | --- |
+| Bind an existing project (CLI only) | `devhub env bind ID TEMPLATE --repo NAME=PATH... [--apply] --json` |
 | Discover recipes and environment IDs | `devhub env recipes --json`, `devhub env list --json` |
 | Create and start | `devhub env create PROJECT --feature NAME --idempotency-key KEY --json` |
 | Read current readiness and inventory | `devhub env status ID --json` |

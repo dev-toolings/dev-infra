@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `devhub env bind ID TEMPLATE --repo NAME=PATH` previews approved local paths
+  for a portable hardened recipe. `--apply` saves it without overwriting an
+  existing recipe or project. The Adminer example exercises two PostgreSQL
+  branches beside the original application.
+- `make check-install` checks the installed feature CLI and its local prerequisites.
 - `devhub env` runs each feature branch as its own Compose stack from a versioned recipe: its
   worktrees, containers, networks, volumes and a loopback preview, with stop, start, destroy,
   purge, reconcile and a JSON interface for scripts and agents. A recipe's `isolation` is
@@ -107,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`devhub serve`, `devhub pair`) and a connected React control panel.
 
 ### Changed
+- Installation preserves customized shell shortcuts. Uninstall leaves edited
+  shortcuts and installations owned by another checkout alone.
+- Docker health inspection now handles services without a health check on Docker 29.
+- `make dev` starts core and async, then the control panel and its API; `make stop` stops the
+  shared containers and keeps volumes. `make up` and `make down` are removed.
 - `infra-postgres` runs PostgreSQL 17 (`postgres:17-alpine`) on the new volume
   `infra_postgres17_data`, filled from the PostgreSQL 16 data with `pg_dumpall`; the old
   `infra_postgres_data` volume is removed.
@@ -182,6 +192,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for missing or unhealthy services without creating the network.
 
 ### Fixed
+- Use compatible Laravel and Symfony dependency pins so Composer can install new PHP projects.
 - The check of new PHP projects no longer fails on publishing rules: they are private
   projects, so it runs `composer validate --no-check-publish`.
 - Native units put `StartLimitIntervalSec` and `StartLimitBurst` in `[Unit]`: systemd

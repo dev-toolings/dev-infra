@@ -18,7 +18,7 @@ printf "%-24s %-10s %-12s\n" "--------" "-------" "------"
 
 status=0
 for c in "${services[@]}"; do
-  if state=$(docker inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' "$c" 2>/dev/null); then
+  if state=$(docker inspect -f '{{.State.Running}} {{with index .State "Health"}}{{.Status}}{{else}}n/a{{end}}' "$c" 2>/dev/null); then
     read -r running health <<<"$state"
     if [ "$running" != true ] || { [ "$health" != healthy ] && [ "$health" != n/a ]; }; then
       status=1

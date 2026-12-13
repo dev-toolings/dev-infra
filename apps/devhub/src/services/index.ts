@@ -105,7 +105,7 @@ export class SharedServices implements SharedServicesPort {
   }
 
   private async health(container: string): Promise<string> {
-    const result = await this.options.run(["docker", "inspect", "-f", "{{if .State.Health}}{{.State.Health.Status}}{{end}}", container], { timeoutMs: 10_000, maxOutputBytes: 8_000 });
+    const result = await this.options.run(["docker", "inspect", "-f", "{{with index .State \"Health\"}}{{.Status}}{{end}}", container], { timeoutMs: 10_000, maxOutputBytes: 8_000 });
     return result.code === 0 ? result.stdout.trim() : "";
   }
 

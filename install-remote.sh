@@ -112,6 +112,12 @@ download() {
 }
 
 install_cli() {
+  # A current checkout owns its installation and uninstall contract.
+  if [[ -f "$DEVHUB_DIR/data/scripts/devhub.zsh" && -x "$DEVHUB_DIR/data/scripts/install.sh" ]]; then
+    "$DEVHUB_DIR/data/scripts/install.sh"
+    return
+  fi
+  warn "This revision lacks portable feature recipes. For env bind, install the verified local candidate with make install."
   mkdir -p "$BIN_DIR" "$ZSH_SNIPPET_DIR"
 
   if [ ! -f "$DEVHUB_DIR/.env" ] && [ -f "$DEVHUB_DIR/.env.example" ]; then
@@ -127,7 +133,8 @@ install_cli() {
   (cd "$DEVHUB_DIR" && bun install --frozen-lockfile)
   ln -sfn "$DEVHUB_DIR/bin/devhub" "$BIN_DIR/devhub"
 
-  cat > "$ZSH_SNIPPET_FILE" <<'ZSH'
+  if [[ ! -e "$ZSH_SNIPPET_FILE" && ! -L "$ZSH_SNIPPET_FILE" ]]; then
+    cat > "$ZSH_SNIPPET_FILE" <<'ZSH'
 # Shared Docker Dev Hub shortcuts
 function devhub() { "$HOME/.local/bin/devhub" "$@"; }
 alias dh='devhub'
@@ -135,6 +142,7 @@ alias dhup='devhub up'
 alias dhps='devhub ps'
 alias dhdown='devhub down'
 ZSH
+  fi
 
   SOURCE_LINE='[ -f "$HOME/.config/devhub/devhub.zsh" ] && source "$HOME/.config/devhub/devhub.zsh"'
   if [ -f "$HOME/.zshrc" ] && ! grep -Fq "$SOURCE_LINE" "$HOME/.zshrc"; then

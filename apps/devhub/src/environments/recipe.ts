@@ -60,7 +60,9 @@ function routePath(raw: unknown): string {
 }
 export function readRecipe(directory: string, id: string): Recipe {
   if (!recipeId.test(id)) recipeError("Invalid recipe ID");
-  const path = join(directory, id + ".json");
+  return readRecipeFile(join(directory, id + ".json"), id);
+}
+export function readRecipeFile(path: string, id: string): Recipe {
   let raw: unknown;
   try {
     const info = lstatSync(path);

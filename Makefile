@@ -1,4 +1,4 @@
-.PHONY: help install uninstall up down restart ps logs doctor dev pair db-create db-list test feature-env-test version release
+.PHONY: help install check-install uninstall dev stop restart ps logs doctor pair db-create db-list test feature-env-test version release
 
 DEVHUB := ./bin/devhub
 BUMP ?= patch
@@ -19,14 +19,18 @@ help: ## Show grouped targets
 install: ## Install CLI and shell shortcuts
 	@./data/scripts/install.sh
 
+check-install: ## Check the installed feature CLI and local prerequisites
+	@bash data/scripts/check-feature-install.sh "$(HOME)/.local/bin/devhub"
+
 uninstall: ## Remove CLI and shell shortcuts
 	@./data/scripts/uninstall.sh
 
 # ─── Services ─────────────────────────────────────────────────────────────
-up: ## Start core and async
+dev: ## Start core and async, then the control panel (Vite on 5175) and its API
 	@$(DEVHUB) up
+	@$(DEVHUB) serve --dev
 
-down: ## Stop shared containers, keep volumes
+stop: ## Stop shared containers, keep volumes
 	@$(DEVHUB) down
 
 restart: ## Restart core and async
@@ -41,10 +45,7 @@ logs: ## Follow service logs
 doctor: ## Check health, network and configured ports
 	@$(DEVHUB) doctor
 
-# ─── Dev servers ──────────────────────────────────────────────────────────
-dev: ## Start the control panel (Vite on 5175) and its local API
-	@$(DEVHUB) serve --dev
-
+# ─── Control panel ────────────────────────────────────────────────────────
 pair: ## Create a one-time pairing code for the control panel
 	@$(DEVHUB) pair
 

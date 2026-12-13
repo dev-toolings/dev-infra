@@ -1,12 +1,17 @@
-# DevHub
+# <img src="apps/web/public/favicon.svg" width="32" height="32" alt=""> DevHub
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Bash](https://img.shields.io/badge/Shell-Bash-4EAA25?logo=gnubash&logoColor=white)
 [![Docs](https://img.shields.io/badge/docs-makfly.github.io%2Fdev--infra-blueviolet)](https://makfly.github.io/dev-infra/)
 
-**Shared local Docker infrastructure: PostgreSQL, MySQL, Redis, Meilisearch,
-Mailpit, Adminer, Dozzle and RabbitMQ.**
+**Run two branches alongside your local app, each with a separate preview and data.
+Share everyday Docker services across your other projects.**
+
+> [!IMPORTANT]
+> The published `v0.0.3` CLI lacks `devhub env`. For parallel branches, use the
+> [verified source candidate](#install-the-feature-cli) and run `make check-install`.
+> The version string alone cannot identify this unreleased candidate.
 
 DevHub is a Docker Compose development stack controlled by a single Bash CLI.
 Instead of defining database, cache, mail, search, and queue services in every
@@ -29,6 +34,8 @@ a project in Docker or native mode and starts it. See
 dev container, with its own database, network and port. See
 [docs/devhub.md](docs/devhub.md#import-a-hono-project).
 
+`devhub env bind ID TEMPLATE --repo NAME=PATH` previews a portable recipe for
+approved local checkouts. Add `--apply` to save it outside the project.
 `devhub env create PROJECT --feature NAME` starts a feature environment from a
 versioned recipe. A feature owns its Git worktrees, Compose project and data.
 Reuse the same idempotency key to recover the environment ID and state after
@@ -61,6 +68,8 @@ prove that a vulnerability has been corrected.
 - [Profiles](#profiles)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Install the feature CLI](#install-the-feature-cli)
+- [Update and uninstall](#update-and-uninstall)
 - [Quick Start](#quick-start)
 - [CLI Reference](#cli-reference)
 - [Database Management](#database-management)
@@ -130,6 +139,32 @@ devhub up                  # core + async (RabbitMQ)
 
 ## Installation
 
+### Install the feature CLI
+
+Use Ubuntu, Git, Bun (tested with 1.4.4), Make, jq, flock, a local Linux Docker
+Engine and Compose 2.30 or later. Verify the SHA-256 against the digest supplied
+with the candidate. Extract into a fresh directory. Keep it in place because
+the installed executable links back to it.
+
+```bash
+sha256sum -c devhub-local.tar.gz.sha256
+mkdir devhub-local
+tar -xzf devhub-local.tar.gz -C devhub-local --strip-components=1
+cd devhub-local
+make install
+export PATH="$HOME/.local/bin:$PATH"
+make check-install
+devhub env bind --help
+```
+
+From a checkout containing this feature, start at `make install`. The check
+reads the installed CLI's capabilities and reports the optional idle timer
+separately. An inactive timer does not prevent use. This path does not start
+the shared stack. Follow the [two-branch handoff](docs/feature-environments.md#portable-recipes)
+to configure an existing app and verify its data.
+
+### Shared services from a published release
+
 **One-liner** (installs the latest release to `~/.local/share/devhub`, no sudo):
 
 ```bash
@@ -160,7 +195,6 @@ curl -fsSL https://raw.githubusercontent.com/dev-toolings/dev-infra/main/install
 ```bash
 git clone git@github.com:dev-toolings/dev-infra.git dev-infra
 cd dev-infra
-cp .env.example .env
 make install
 ```
 
@@ -172,6 +206,15 @@ To skip shell integration, run the CLI directly:
 ```bash
 ./bin/devhub help
 ```
+
+### Update and uninstall
+
+Verify the next candidate, extract it to a new directory and repeat installation
+and checks there. Keep the previous shared stack's local configuration in its
+original location. Use `make uninstall` from the active checkout to remove the
+CLI link and unmodified shortcut file. The optional source line in `~/.zshrc`
+can be removed manually. Running applications, user state, worktrees and volumes
+stay in place. Stop features you no longer want running before uninstalling.
 
 ## Quick Start
 
@@ -213,11 +256,10 @@ devhub db create myapp  # create a PostgreSQL database + role
 **Make shortcuts:**
 
 ```bash
-make up                          # start core + async
-make down                        # stop all, keep volumes
+make dev                         # start core + async, then the control panel (Vite on 5175) and its API
+make stop                        # stop all, keep volumes
 make ps                          # status
 make doctor                      # diagnostics
-make dev                         # control panel (Vite on 5175) and its local API
 make pair                        # one-time pairing code for the panel
 ```
 
@@ -315,7 +357,7 @@ in [the maintenance report](docs/maintenance.md).
 ```bash
 for script in bin/devhub install-remote.sh data/scripts/*.sh; do bash -n "$script"; done
 shellcheck -x --severity=warning bin/devhub install-remote.sh data/scripts/*.sh
-for profiles in core async core,async; do
+for profiles in core async core,async proxy; do
   COMPOSE_PROFILES="$profiles" docker compose --env-file .env.example -f compose.yml config --quiet
 done
 bats tests
