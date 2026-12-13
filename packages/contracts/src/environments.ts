@@ -115,6 +115,7 @@ export interface Environment {
   mission?: string;
   profile?: MissionProfile;
   nativePorts?: Record<string, number>;
+  nativeBinds?: Record<string, string>;
   idle?: { eligibleAt?: string; scheduler: "server" | "timer" | "inactive" | "unknown" };
   lastCheck?: { state: "succeeded" | "failed"; at: string; step: string; code?: string };
   repos: EnvironmentRepo[];
@@ -157,6 +158,7 @@ export interface EnvironmentsPort {
   create(input: CreateEnvironment): Promise<Environment>;
   resume?(id: string, retryStep?: string, options?: { allowDestroy?: boolean }): Promise<Environment>;
   plan?(input: CreateEnvironment): Promise<EnvironmentPlan>;
+  identify?(here: string): Promise<string>;
   locate?(selector: { project?: string; mission?: string; here?: string }): Promise<Environment>;
   adopt?(project: string, options: { apply: boolean; corrections?: string }): Promise<AdoptionPreview>;
   list(): Environment[];
