@@ -1,7 +1,7 @@
 import { t } from "../../lib/i18n";
 import * as React from "react";
-import { AlertCircle, ExternalLink, GitBranch, LoaderCircle, Play, Plus, RefreshCw, Square, Trash2 } from "lucide-react";
-import type { FeatureEnvironment } from "../../lib/api";
+import { AlertCircle, GitBranch, LoaderCircle, Play, Plus, RefreshCw, Square, Trash2 } from "lucide-react";
+import type { CreateEnvironmentInput, FeatureEnvironment } from "../../lib/api";
 import { createEnvironment, errorMessage, getEnvironment, isAbortError, listEnvironmentRecipes, listEnvironments, removeEnvironment, startEnvironment, stopEnvironment } from "../../lib/api";
 import { useResource } from "../../lib/use-resource";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
@@ -13,7 +13,8 @@ import { EmptyState, ErrorState } from "../ui/state";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { safeHttpUrl } from "./shared";
+import { EnvironmentCheckouts, EnvironmentIdle, EnvironmentPreview, profileLabel } from "./environment-details";
+import { formatDateTime } from "./shared";
 
 const REFRESH_MS = 5000;
 
@@ -47,6 +48,7 @@ export function EnvironmentsView() {
   const [showCreate, setShowCreate] = React.useState(false);
   const [feature, setFeature] = React.useState("");
   const [recipeId, setRecipeId] = React.useState("");
+  const [profile, setProfile] = React.useState<CreateEnvironmentInput["profile"]>();
   const [build, setBuild] = React.useState(false);
   const [createBusy, setCreateBusy] = React.useState(false);
   const [createError, setCreateError] = React.useState<string>();
@@ -57,7 +59,10 @@ export function EnvironmentsView() {
   const removeTrigger = React.useRef<HTMLButtonElement | null>(null);
   const listRef = React.useRef<HTMLElement | null>(null);
   const detail = useResource(
-    (signal) => getEnvironment(expandedId ?? "", signal),
+    async (signal) => {
+      const revision = actionRevision.current;
+      return { revision, environment: await getEnvironment(expandedId ?? "", signal) };
+    },
     expandedId,
     { refreshMs: REFRESH_MS },
   );
@@ -65,11 +70,23 @@ export function EnvironmentsView() {
   async function submitCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!recipes.data?.some(({ id }) => id === recipeId) || !feature.trim() || createBusy) return;
+    const form = new FormData(event.currentTarget);
+    const mission = String(form.get("mission") ?? "").trim();
+    const newBranch = String(form.get("newBranch") ?? "").trim();
     setCreateBusy(true);
     setCreateError(undefined);
     try {
-      await createEnvironment({ project: recipeId, feature: feature.trim(), idempotencyKey: crypto.randomUUID(), ...(build ? { build: true } : {}) });
+      await createEnvironment({
+        project: recipeId,
+        feature: feature.trim(),
+        idempotencyKey: crypto.randomUUID(),
+        ...(mission ? { mission } : {}),
+        ...(profile ? { profile } : {}),
+        ...(newBranch ? { newBranch } : {}),
+        ...(build && profile !== "code" ? { build: true } : {}),
+      });
       setFeature("");
+      setProfile(undefined);
       setBuild(false);
       setShowCreate(false);
       environments.reload();
@@ -118,21 +135,24 @@ export function EnvironmentsView() {
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold">{t("Work on a feature in isolation")}</h2>
-          <p className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">{t("Each feature gets its own worktree and services, while the main project stays untouched.")}</p>
+          <p className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">{t("Use a Git checkout and choose the services the feature needs.")}</p>
         </div>
-        <Button type="button" className="min-h-11 sm:min-h-8" onClick={() => { setShowCreate((open) => !open); setCreateError(undefined); }}>
+        <Button type="button" className="min-h-11 sm:min-h-8" disabled={createBusy} onClick={() => { setShowCreate((open) => !open); setCreateError(undefined); }}>
           <Plus aria-hidden="true" />{t("New environment")}
         </Button>
       </div>
 
-      <p className="rounded-lg border bg-muted/30 px-3 py-2 text-xs leading-5 text-muted-foreground">{t("Preview addresses use a local tunnel when the application listens on loopback, so the browser can reach it safely.")}</p>
+      <div className="space-y-1 rounded-lg border bg-muted/30 px-3 py-2 text-xs leading-5 text-muted-foreground">
+        <p>{t("Loopback preview addresses may need a local tunnel.")}</p>
+        <p>{t("The default idle limit is 24 hours. Recipes can set a different limit. Creating, starting, stopping, running tests, and executing commands renew activity. Viewing status, logs, or previews leaves it unchanged. Idle stop keeps data, checkouts, and branches.")}</p>
+      </div>
 
       {showCreate ? (
         <Card className="p-4 sm:p-5">
-          <form className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end" onSubmit={submitCreate}>
+          <form className="grid min-w-0 gap-4 sm:grid-cols-2 md:grid-cols-3 md:items-end" onSubmit={submitCreate}>
             <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="environment-project">{t("Recipe")}</Label>
-              <Select name="project" value={recipeId} onValueChange={setRecipeId} disabled={recipeOptions.length === 0}>
+              <Select name="project" value={recipeId} onValueChange={setRecipeId} disabled={createBusy || recipeOptions.length === 0}>
                 <SelectTrigger id="environment-project" className="w-full min-w-0"><SelectValue placeholder={t("Choose a recipe")} /></SelectTrigger>
                 <SelectContent>
                   {recipeOptions.map((recipe) => <SelectItem key={recipe.id} value={recipe.id}>{recipe.id}</SelectItem>)}
@@ -141,11 +161,35 @@ export function EnvironmentsView() {
             </div>
             <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="environment-feature">{t("Feature name")}</Label>
-              <Input id="environment-feature" name="feature" autoComplete="off" placeholder={t("For example, search-filters")} value={feature} onChange={(event) => setFeature(event.target.value)} required />
+              <Input id="environment-feature" name="feature" autoComplete="off" placeholder={t("For example, search-filters")} value={feature} onChange={(event) => setFeature(event.target.value)} disabled={createBusy} required />
             </div>
-            <div className="flex flex-wrap items-center gap-3 md:justify-end">
+            <div className="grid min-w-0 gap-1.5">
+              <Label htmlFor="environment-profile">{t("Work profile")}</Label>
+              <Select
+                name="profile"
+                value={profile ?? "default"}
+                onValueChange={(value) => setProfile(Object.hasOwn(profileLabel, value) ? value as keyof typeof profileLabel : undefined)}
+                disabled={createBusy}
+              >
+                <SelectTrigger id="environment-profile" className="w-full min-w-0"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="default">{t("Default (application)")}</SelectItem>
+                  {Object.entries(profileLabel).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid min-w-0 gap-1.5">
+              <Label htmlFor="environment-mission">{t("Mission key (optional)")}</Label>
+              <Input id="environment-mission" name="mission" autoComplete="off" spellCheck={false} aria-describedby="environment-mission-scope" disabled={createBusy} />
+              <p id="environment-mission-scope" className="text-xs text-muted-foreground">{t("The mission key belongs to the selected project.")}</p>
+            </div>
+            <div className="grid min-w-0 gap-1.5 self-start">
+              <Label htmlFor="environment-branch">{t("New branch (optional)")}</Label>
+              <Input id="environment-branch" name="newBranch" autoComplete="off" spellCheck={false} placeholder="feat/search-filters" disabled={createBusy} />
+            </div>
+            <div className="flex flex-wrap items-center gap-3 sm:col-span-2 md:col-span-3 md:justify-end">
               <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-8">
-                <input type="checkbox" checked={build} onChange={(event) => setBuild(event.target.checked)} className="size-4 accent-primary" />
+                <input type="checkbox" checked={build && profile !== "code"} disabled={createBusy || profile === "code"} onChange={(event) => setBuild(event.target.checked)} className="size-4 accent-primary" />
                 {t("Build after creation")}
               </label>
               <Button type="submit" className="min-h-11 md:min-h-8" disabled={!recipeId || !feature.trim() || createBusy || recipeOptions.length === 0}>
@@ -171,19 +215,21 @@ export function EnvironmentsView() {
         <ul className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
           {items.map((environment) => {
             const status = statusStyle[environment.observed] ?? statusStyle.error;
-            const currentEnvironment = environment.id === detail.data?.id ? detail.data : environment;
+            const expanded = expandedId === environment.id;
+            const currentEnvironment = expanded && environment.id === detail.data?.environment.id
+              && detail.data.revision >= (actionResults.get(environment.id)?.revision ?? 0)
+              ? detail.data.environment : environment;
             const services = serviceRows(currentEnvironment.configuration?.services, currentEnvironment.resources?.containers);
             const busy = actionBusy.has(environment.id);
-            const preview = !busy && environment.desired === "running" && environment.observed === "ready" ? environment.preview : undefined;
-            const previewUrl = safeHttpUrl(preview?.url);
-            const domainPreviewUrl = safeHttpUrl(preview?.domainUrl);
-            const canStop = environment.desired === "running" && !["stopped", "stopping", "destroying", "destroyed"].includes(environment.observed);
+            const transitioning = environment.operation?.state === "running" || ["creating", "starting", "stopping", "destroying"].includes(environment.observed);
+            const previewAvailable = !busy && environment.desired === "running" && environment.observed === "ready";
+            const canStop = environment.desired === "running" && !transitioning && !["stopped", "destroyed"].includes(environment.observed);
             const canRetry = environment.desired === "running" && ["error", "degraded"].includes(environment.observed);
-            const canStart = environment.desired !== "destroyed" && (environment.desired !== "running" || canRetry) && !["creating", "starting", "destroying", "destroyed"].includes(environment.observed);
-            const environmentError = environment.id === detail.data?.id
-              ? detail.data.operation?.error?.message ?? detail.data.observationError?.message
-              : environment.operation?.error?.message ?? environment.observationError?.message;
-            const err = actionError?.id === environment.id ? actionError.message : environmentError;
+            const environmentError = currentEnvironment.operation?.error ?? currentEnvironment.observationError;
+            const canStart = environment.desired !== "destroyed" && (environment.desired !== "running" || canRetry)
+              && !transitioning && environment.observed !== "destroyed" && environmentError?.code !== "manual_step_retry";
+            const err = actionError?.id === environment.id ? actionError.message : environmentError?.message;
+            const lastCheck = currentEnvironment.lastCheck;
             return (
               <li key={environment.id} className="min-w-0">
                 <Card className="flex h-full min-w-0 flex-col gap-4 p-4 sm:p-5">
@@ -194,37 +240,54 @@ export function EnvironmentsView() {
                     </div>
                     <Badge variant={status.tone}>{status.label}</Badge>
                   </div>
-                  {environment.operation?.step ? <p className="text-xs text-muted-foreground">{t("Step")}: {environment.operation.step}</p> : null}
-                  {err ? <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertTitle>{t("Environment action failed")}</AlertTitle><AlertDescription>{environment.operation?.error?.code ? <span className="font-mono">{environment.operation.error.code}: </span> : null}{err}</AlertDescription></Alert> : null}
-                  {expandedId === environment.id && detail.error ? <p role="alert" className="text-xs text-destructive">{t("Environment details could not be refreshed")}: {detail.error}</p> : null}
-                  <div className="min-w-0 rounded-lg border bg-muted/30 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-medium">{t("Preview")}</p>
-                      {previewUrl ? <a className="inline-flex min-h-11 items-center gap-1.5 text-sm text-primary underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8" href={previewUrl} target="_blank" rel="noopener noreferrer">{t("Open preview")}<ExternalLink aria-hidden="true" className="size-3.5" /></a> : <Button type="button" variant="outline" className="min-h-11 md:min-h-8" disabled><ExternalLink aria-hidden="true" />{t("Open preview")}</Button>}
+                  <dl className="grid min-w-0 grid-cols-2 gap-2 text-xs">
+                    <div className="min-w-0">
+                      <dt className="text-muted-foreground">{t("Mission")}</dt>
+                      <dd className="mt-1 break-all font-mono">{currentEnvironment.mission || t("Unspecified")}</dd>
                     </div>
-                    {previewUrl ? <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{previewUrl}</p> : <p className="mt-1 text-xs text-muted-foreground">{t("Preview is not ready yet")}</p>}
-                    {preview?.port ? <p className="mt-1 text-xs text-muted-foreground">{t("Port {port}", { port: preview.port })}</p> : null}
-                    {domainPreviewUrl ? <p className="mt-1 break-all text-xs"><a className="text-primary underline-offset-4 hover:underline" href={domainPreviewUrl} target="_blank" rel="noopener noreferrer">{t("Open domain preview")}</a></p> : null}
-                  </div>
+                    <div>
+                      <dt className="text-muted-foreground">{t("Work profile")}</dt>
+                      <dd className="mt-1">{profileLabel[currentEnvironment.profile ?? "application"] ?? t("Unknown")}</dd>
+                    </div>
+                    <div className="col-span-2 min-w-0">
+                      <dt className="text-muted-foreground">{t("Last check")}</dt>
+                      <dd className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
+                        {lastCheck ? <>
+                          <Badge variant={lastCheck.state === "succeeded" ? "up" : "down"}>{t(lastCheck.state === "succeeded" ? "Passed" : "Failed")}</Badge>
+                          <time dateTime={lastCheck.at}>{formatDateTime(lastCheck.at)}</time>
+                          <code className="break-all font-mono">{lastCheck.step}</code>
+                          {lastCheck.code ? <code className="break-all font-mono">{lastCheck.code}</code> : null}
+                        </> : t("No check reported")}
+                      </dd>
+                    </div>
+                  </dl>
+                  {currentEnvironment.operation?.step ? <p className="break-words text-xs text-muted-foreground">{t("Step")}: {currentEnvironment.operation.step}</p> : null}
+                  {err ? <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertTitle>{t("Environment action failed")}</AlertTitle><AlertDescription>{environmentError && actionError?.id !== environment.id ? <span className="font-mono">{environmentError.code}: </span> : null}{err}</AlertDescription></Alert> : null}
+                  {expanded && detail.error ? <p role="alert" className="text-xs text-destructive">{t("Environment details could not be refreshed")}: {detail.error}</p> : null}
+                  <EnvironmentIdle environment={environment} />
+                  <EnvironmentPreview environment={environment} available={previewAvailable} />
                   {services.length > 0 ? (
                     <div>
                       <p className="mb-2 text-xs font-medium">{t("Services")}</p>
                       <ul className="flex flex-wrap gap-1.5">{services.map((service) => <li key={service.name}><Badge variant="outline" className="max-w-full gap-1"><span className="max-w-44 truncate">{service.name}</span><span className="text-muted-foreground">{service.state}</span></Badge></li>)}</ul>
                     </div>
                   ) : null}
-                  {expandedId === environment.id && detail.data?.id === environment.id ? (
-                    <dl className="grid min-w-0 gap-2 rounded-lg border bg-muted/20 p-3 text-xs sm:grid-cols-2">
-                      <div className="min-w-0"><dt className="text-muted-foreground">{t("Environment ID")}</dt><dd className="mt-1 break-all font-mono">{detail.data.id}</dd></div>
-                      <div className="min-w-0"><dt className="text-muted-foreground">{t("Desired state")}</dt><dd className="mt-1">{detail.data.desired}</dd></div>
-                    </dl>
+                  {expanded ? (
+                    <>
+                      <EnvironmentCheckouts repos={currentEnvironment.repos} />
+                      <dl className="grid min-w-0 gap-2 rounded-lg border bg-muted/20 p-3 text-xs sm:grid-cols-2">
+                        <div className="min-w-0"><dt className="text-muted-foreground">{t("Environment ID")}</dt><dd className="mt-1 break-all font-mono">{environment.id}</dd></div>
+                        <div className="min-w-0"><dt className="text-muted-foreground">{t("Desired state")}</dt><dd className="mt-1">{environment.desired}</dd></div>
+                      </dl>
+                    </>
                   ) : null}
-                  {expandedId === environment.id && detail.loading ? <p role="status" className="text-xs text-muted-foreground">{t("Loading environment details")}</p> : null}
+                  {expanded && detail.loading ? <p role="status" className="text-xs text-muted-foreground">{t("Loading environment details")}</p> : null}
                   <div className="mt-auto flex flex-wrap items-center gap-2 border-t pt-3">
                     {canStart ? <Button type="button" className="min-h-11 md:min-h-8" disabled={busy} onClick={() => void runAction(environment, "start")}><Play aria-hidden="true" />{t(canRetry ? "Retry" : "Start")}</Button> : null}
                     {canStop ? <Button type="button" variant="outline" className="min-h-11 md:min-h-8" disabled={busy} onClick={() => void runAction(environment, "stop")}><Square aria-hidden="true" />{t("Stop")}</Button> : null}
-                    <Button type="button" variant="ghost" className="min-h-11 text-muted-foreground hover:text-destructive md:min-h-8" disabled={busy || environment.observed === "destroying" || environment.observed === "destroyed"} onClick={(event) => { removeTrigger.current = event.currentTarget; setRemoving(environment); setActionError(undefined); }}><Trash2 aria-hidden="true" />{t("Remove")}</Button>
-                    <Button type="button" variant="ghost" className="min-h-11 md:min-h-8" onClick={() => setExpandedId((current) => current === environment.id ? undefined : environment.id)}>{t(expandedId === environment.id ? "Hide details" : "Details")}</Button>
-                    <Button type="button" variant="ghost" className="ml-auto min-h-11 md:min-h-8" disabled={busy} onClick={() => { environments.reload(); if (expandedId === environment.id) detail.reload(); }}>{busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}{t("Refresh")}</Button>
+                    <Button type="button" variant="ghost" className="min-h-11 text-muted-foreground hover:text-destructive md:min-h-8" disabled={busy || transitioning || environment.desired === "destroyed" || environment.observed === "destroyed"} onClick={(event) => { removeTrigger.current = event.currentTarget; setRemoving(environment); setActionError(undefined); }}><Trash2 aria-hidden="true" />{t("Remove")}</Button>
+                    <Button type="button" variant="ghost" className="min-h-11 md:min-h-8" aria-expanded={expanded} onClick={() => setExpandedId((current) => current === environment.id ? undefined : environment.id)}>{t(expanded ? "Hide details" : "Details")}</Button>
+                    <Button type="button" variant="ghost" className="ml-auto min-h-11 md:min-h-8" disabled={busy} onClick={() => { environments.reload(); if (expanded) detail.reload(); }}>{busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}{t("Refresh")}</Button>
                   </div>
                 </Card>
               </li>
