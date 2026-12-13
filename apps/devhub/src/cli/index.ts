@@ -15,13 +15,32 @@ import { runMachineCommand } from "./machine";
 
 export type CliOptions = { stateDir: string; infraDir: string; run: Executor };
 
-function stable(value: unknown): string {
+function sortedJson(sanitized: unknown): string {
   const sort = (item: unknown): unknown => {
     if (Array.isArray(item)) return item.map(sort);
     if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => [key, sort(child)]));
     return item;
   };
-  return JSON.stringify(sort(redactOutput(value)), null, 2);
+  return JSON.stringify(sort(sanitized), null, 2);
+}
+
+function stable(value: unknown): string { return sortedJson(redactOutput(value)); }
+
+/** A route label such as "auth" is a service name. Only publish its generated, credential-free HTTP origin. */
+function environmentOutput(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(environmentOutput);
+  const output = redactOutput(value);
+  if (!value || typeof value !== "object" || !output || typeof output !== "object") return output;
+  const source = ("preview" in value ? value.preview : value) as { urls?: Record<string, unknown> } | undefined;
+  const target = ("preview" in output ? output.preview : output) as { urls?: Record<string, unknown> } | undefined;
+  if (source?.urls && target?.urls) {
+    for (const [label, url] of Object.entries(source.urls)) {
+      if (typeof url === "string" && url.startsWith(`http://${label}-`) && /^http:\/\/[a-z][a-z0-9-]+-[a-f0-9]{8}(?:\.[a-z0-9-]+)+(?::[0-9]{1,5})?$/.test(url)) {
+        target.urls[label] = url;
+      }
+    }
+  }
+  return output;
 }
 
 function write(value: unknown, json: boolean, human?: string): void {
@@ -32,9 +51,9 @@ function write(value: unknown, json: boolean, human?: string): void {
 }
 
 function writeEnvironment(value: unknown, json: boolean, error?: { code: string; message: string }): void {
-  if (json) stdout.write(`${stable({ version: 1, ...(error ? { error } : { data: value }) })}\n`);
-  else if (error) stderr.write(`devhub: ${error.message}\n`);
-  else write(value, false);
+  if (error && !json) { stderr.write(`devhub: ${error.message}\n`); return; }
+  const data = error ? undefined : environmentOutput(value);
+  stdout.write(`${sortedJson(json ? { version: 1, ...(error ? { error: redactOutput(error) } : { data }) } : data)}\n`);
 }
 
 function safeError(error: unknown): string {

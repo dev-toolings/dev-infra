@@ -147,6 +147,24 @@ describe("runCli", () => {
     expect(await runCli(["maintenance", "scan", "sha256:bad"], services, options)).toBe(1);
   });
 
+  it("shows a generated auth service origin while keeping similarly named private output redacted", async () => {
+    capture();
+    const { services, environment } = fixture();
+    const auth = "http://auth-login-aabb0011.localhost:8081";
+    const preview = { url: "http://127.0.0.1:8001", urls: { auth, password: "private-fixture" } };
+    Object.assign(services.environments!, {
+      preview: async () => preview,
+      status: async () => ({ ...environment, preview, observed: "ready", operation: undefined }),
+    });
+    for (const action of ["preview", "status"]) {
+      output = "";
+      expect(await runCli(["env", action, environment.id, "--json"], services, options)).toBe(0);
+      const data = JSON.parse(output).data;
+      expect((data.preview ?? data).urls.auth).toBe(auth);
+      expect(output).not.toContain("private-fixture");
+    }
+  });
+
   it("returns versioned environment data and preserves failed create identity", async () => {
     capture(); const { services, environment } = fixture();
     expect(await runCli(["env", "create", "shop", "checkout", "--json"], services, options)).toBe(1);
