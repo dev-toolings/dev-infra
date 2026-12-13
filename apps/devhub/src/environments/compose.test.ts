@@ -375,3 +375,12 @@ test("private data reject collisions with source services, volumes and networks"
   f.model.networks["devhub-data"] = {};
   await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toThrow("network conflicts");
 });
+
+test("mounted files from caller-owned checkouts reach the service read-only", async () => {
+  const f = fixture();
+  f.env.repos[0]!.external = true;
+  f.model.services.api.volumes.push({ type: "bind", source: f.repo, target: "/src" });
+  await renderCompose(f.run, f.recipe, f.env, f.output);
+  const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
+  expect(model.services.api.volumes[0]).toMatchObject({ read_only: true, bind: { create_host_path: false } });
+});

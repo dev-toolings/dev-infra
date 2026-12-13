@@ -301,6 +301,7 @@ function rebaseResources(model: Model, env: Environment, directory: string, mani
       if (object(mount) && mount.type === "bind") {
         const generated = name === "devhub-preview" ? [join(directory, "Caddyfile")] : [];
         mount.source = safePath(String(mount.source), roots, "bind", generated);
+        if (env.repos.some((repo) => repo.external && inside(repo.path, String(mount.source)))) mount.read_only = true;
         mount.bind = { ...(mount.bind ?? {}), create_host_path: false };
       }
     }
