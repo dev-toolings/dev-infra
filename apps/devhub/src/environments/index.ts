@@ -26,6 +26,8 @@ const ordered = (data?: Record<string, string>) => Object.fromEntries(Object.ent
 type RecordEntry = Environment & {
   recipe: Recipe; keyHash?: string; requestHash: string; copied: string[]; worktreeRoot: string; checksPassed: boolean;
   stopRetry?: { attempts: number; retryAt: number };
+  pendingDestroy?: DestroyOptions;
+  buildRequested?: boolean;
 };
 type OperationAction = EnvironmentOperation["action"];
 type Step = Recipe["steps"][number];
@@ -76,7 +78,7 @@ function inspectError(error: unknown): { code: string; message: string } {
   return error instanceof DevHubError ? { code: error.code, message: redactText(error.message) } : { code: "feature_failed", message: "Feature operation failed. Check the operation step and host permissions." };
 }
 function publicly(entry: RecordEntry): Environment {
-  const { recipe, keyHash, requestHash, copied, worktreeRoot, checksPassed, stopRetry, ...environment } = entry;
+  const { recipe, keyHash, requestHash, copied, worktreeRoot, checksPassed, stopRetry, pendingDestroy, buildRequested, ...environment } = entry;
   return environment;
 }
 function stopAttention(entry: RecordEntry): Environment["observationError"] {
@@ -366,7 +368,7 @@ export class Environments {
           id, composeProject: "devhub-" + id, project: input.project, feature,
           slug: feature.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 27).replace(/-$/, "") || "feature",
           provider: "docker-compose", host: hostname(), createdAt: started, activeAt: started, idleMinutes: recipe.idleMinutes,
-          desired: "running", observed: "creating", recipe, keyHash, requestHash, worktreeRoot: root,
+          desired: "running", observed: "creating", recipe, keyHash, requestHash, worktreeRoot: root, buildRequested: input.build === true,
           repos: await this.resolveRepos(id, recipe, root, input), copied: [], resources: emptyResources(), bootstrap: {}, checksPassed: false,
         };
         this.save(allocated);
@@ -461,6 +463,24 @@ export class Environments {
     }
   }
 
+  private checkServices(entry: RecordEntry, selection?: string[]): void {
+    const dead = entry.resources.containers.find(({ state, service }) =>
+      (!selection?.length || selection.includes(service)) && ["dead", "exited", "restarting"].includes(state));
+    if (dead) fail(`Service ${dead.service} is ${dead.state}. Check its feature logs.`, "service_exited");
+  }
+  private async up(entry: RecordEntry, model: string, selection?: string[]): Promise<void> {
+    this.step(entry, selection?.length ? "bootstrap-services" : "compose-up");
+    const flags = selection?.length ? ["--no-deps", "--wait", "--wait-timeout", String(entry.recipe.readySeconds ?? 90), ...selection] : [];
+    const result = await this.docker.compose(entry, model, ["up", "-d", "--no-build", "--pull", "never", ...flags], 240_000);
+    if (result.code !== 0 && /address pools? (?:have been fully subnetted|exhausted)|available, non-overlapping IPv4 address pool/i.test(result.stderr)) {
+      fail("Docker has no free bridge subnet for this feature. Free an unused network or expand the host address pools.", "capacity_network", 503);
+    }
+    entry.resources = await this.docker.inspect(entry);
+    this.save(entry);
+    this.checkServices(entry, selection);
+    if (result.code !== 0) fail("Could not start the isolated Compose project", "compose_up");
+  }
+
   private async launch(entry: RecordEntry, build: boolean, retryStep?: string): Promise<void> {
     await this.assertDisk(entry.worktreeRoot);
     await this.buildSlot(async () => {
@@ -479,16 +499,8 @@ export class Environments {
       await this.docker.ensureImages(entry, model, build);
       entry.resources = await this.docker.inspect(entry);
       this.save(entry);
-      this.step(entry, "compose-up");
-      const result = await this.docker.compose(entry, model, ["up", "-d", "--no-build", "--pull", "never"], 240_000);
-      if (result.code !== 0) {
-        if (/address pools? (?:have been fully subnetted|exhausted)|available, non-overlapping IPv4 address pool/i.test(result.stderr)) {
-          fail("Docker has no free bridge subnet for this feature. Free an unused network or expand the host address pools.", "capacity_network", 503);
-        }
-        fail("Could not start the isolated Compose project", "compose_up");
-      }
-      entry.resources = await this.docker.inspect(entry);
-      this.save(entry);
+      const first = entry.recipe.bootstrapServices;
+      await this.up(entry, model, first);
       for (const phase of ["install", "migrate", "seed"] as const) {
         for (const step of entry.recipe.steps.filter((item) => item.phase === phase)) {
           if (entry.bootstrap[step.id] === "done") continue;
@@ -505,11 +517,13 @@ export class Environments {
           } finally { this.save(entry); }
         }
       }
+      if (first?.length) await this.up(entry, model);
     });
     this.step(entry, "readiness");
     const deadline = Date.now() + (entry.recipe.readySeconds ?? 90) * 1000;
     do {
       entry.resources = await this.docker.inspect(entry);
+      this.checkServices(entry);
       entry.preview = await this.docker.endpoint(entry);
       if (this.servicesReady(entry) && await this.docker.health(entry.recipe, entry.preview)) break;
       if (Date.now() >= deadline) fail("Required services or preview routes did not pass their health checks", "health_failed");
@@ -541,7 +555,7 @@ export class Environments {
     const active = entry.resources.containers.some(({ state }) => state === "running" || state === "restarting");
     if (entry.desired !== "running") {
       entry.preview = undefined;
-      const attention = stopAttention(entry);
+      const attention = stopAttention(entry) ?? (entry.pendingDestroy ? { code: "retirement_pending", message: "Retirement is incomplete. Inspect the failed step and resume through the operator CLI." } : undefined);
       entry.observed = attention ? "error" : entry.desired === "destroyed"
         ? (entry.resources.containers.length || entry.resources.networks.length ? "degraded" : "destroyed")
         : active ? "degraded" : "stopped";
@@ -604,6 +618,7 @@ export class Environments {
 
   private async mutateLocked(entry: RecordEntry, action: OperationAction, execute: (entry: RecordEntry) => Promise<void>): Promise<Environment> {
     if (entry.desired === "destroyed") {
+      if (action === "exec" || action === "test") fail("This environment was destroyed", "environment_destroyed");
       if (action === "start") fail("This environment was destroyed. Create a new environment for further development.", "environment_destroyed");
       if (action === "stop") return publicly(entry);
     }
@@ -640,73 +655,101 @@ export class Environments {
       try { entry.resources = await this.docker.inspect(entry); } catch { /* keep the last verified inventory */ }
     }
     entry.activeAt = entry.operation.updatedAt = now();
+    if (action === "test" || action === "exec") entry.lastCheck = { state: entry.operation.state, at: entry.activeAt, step: entry.operation.step, code: entry.operation.error?.code };
     this.save(entry);
     return publicly(entry);
   }
 
+  private async restart(entry: RecordEntry, build: boolean, retryStep?: string): Promise<void> {
+    if (retryStep !== undefined && !entry.recipe.steps.some((step) => step.id === retryStep && step.retry === "manual" &&
+        (entry.bootstrap[step.id] === "running" || entry.bootstrap[step.id] === "failed"))) fail("The requested step is not awaiting explicit retry", "invalid_step", 400);
+    entry.buildRequested = build;
+    this.save(entry);
+    await this.launch(entry, build, retryStep);
+  }
   start(id: string, build = false, retryStep?: string): Promise<Environment> {
-    return this.mutate(id, "start", (entry) => {
-      if (retryStep !== undefined && !entry.recipe.steps.some((step) => step.id === retryStep && step.retry === "manual" &&
-          (entry.bootstrap[step.id] === "running" || entry.bootstrap[step.id] === "failed"))) fail("The requested step is not awaiting explicit retry", "invalid_step", 400);
-      return this.launch(entry, build, retryStep);
+    return this.mutate(id, "start", (entry) => this.restart(entry, build, retryStep));
+  }
+  async resume(id: string, retryStep?: string, options: { allowDestroy?: boolean } = {}): Promise<Environment> {
+    this.entry(id);
+    return this.lock(id, async () => {
+      const entry = this.entry(id);
+      this.markInterrupted(entry);
+      const action = entry.operation?.action;
+      if (entry.operation?.state !== "interrupted" && entry.operation?.state !== "failed") {
+        fail("No failed or interrupted operation to resume", "not_resumable");
+      }
+      if (action === "destroy" && entry.pendingDestroy && options.allowDestroy && retryStep === undefined) {
+        return this.mutateLocked(entry, "destroy", () => this.retire(entry, entry.pendingDestroy!));
+      }
+      if (action !== "create" && action !== "start") fail("This operation needs an explicit operator action", "not_resumable");
+      return this.mutateLocked(entry, "start", () => this.restart(entry, entry.buildRequested === true, retryStep));
     });
   }
   stop(id: string): Promise<Environment> {
     return this.mutate(id, "stop", async (entry) => this.stopEntry(entry));
   }
   private async stopEntry(entry: RecordEntry): Promise<void> {
+    let proxyError: unknown;
     this.step(entry, "remove-preview-route");
-    await this.syncDomain(entry);
+    try { await this.syncDomain(entry); } catch (error) { proxyError = error; }
     this.step(entry, "docker-stop");
     await this.docker.stop(await this.docker.inspect(entry));
     entry.preview = undefined;
     entry.resources = await this.docker.inspect(entry);
     if (entry.desired === "stopped") entry.observed = "stopped";
+    if (proxyError) throw proxyError;
   }
   destroy(id: string, flags: DestroyOptions = {}): Promise<Environment> {
     if (flags.force && !flags.removeWorktrees) fail("Force requires explicit worktree removal", "invalid_option", 400);
-    return this.mutate(id, "destroy", async (entry) => {
-      if (flags.removeWorktrees) {
-        this.step(entry, "verify-worktrees");
-        for (const repo of entry.repos.filter(({ removed }) => !removed)) await this.checkRemoval(entry, repo, flags.force);
-      }
-      entry.desired = "destroyed";
-      entry.observed = "destroying";
-      delete entry.stopRetry;
-      await this.stopEntry(entry);
-      this.step(entry, "docker-remove");
-      await this.docker.remove(entry.resources, flags.purgeData === true);
-      entry.resources = await this.docker.inspect(entry);
+    return this.mutate(id, "destroy", (entry) => this.retire(entry, flags));
+  }
+
+  private async retire(entry: RecordEntry, flags: DestroyOptions): Promise<void> {
+    // Persist the exact request before the first effect. Only an explicit operator resume can replay it.
+    entry.pendingDestroy = { purgeData: flags.purgeData === true, removeWorktrees: flags.removeWorktrees === true, force: flags.force === true };
+    this.save(entry);
+    if (flags.removeWorktrees) {
+      this.step(entry, "verify-worktrees");
+      for (const repo of entry.repos.filter(({ removed }) => !removed)) await this.checkRemoval(entry, repo, flags.force);
+    }
+    entry.desired = "destroyed";
+    entry.observed = "destroying";
+    delete entry.stopRetry;
+    await this.stopEntry(entry);
+    this.step(entry, "docker-remove");
+    await this.docker.remove(entry.resources, flags.purgeData === true);
+    entry.resources = await this.docker.inspect(entry);
+    this.save(entry);
+    if (flags.purgeData && entry.recipe.generated && entry.database) {
+      this.step(entry, "drop-database");
+      await purgeProjectDatabase({ ...this.options, run: this.run }, entry, join(this.model(entry), "source"));
+      delete entry.database;
       this.save(entry);
-      if (flags.purgeData && entry.recipe.generated && entry.database) {
-        this.step(entry, "drop-database");
-        await purgeProjectDatabase({ ...this.options, run: this.run }, entry, join(this.model(entry), "source"));
-        delete entry.database;
-        this.save(entry);
-      }
-      if (flags.removeWorktrees) {
-        for (const repo of entry.repos.filter(({ removed }) => !removed)) {
-          this.step(entry, "remove-worktree:" + repo.name);
-          await this.lock(await this.repoLockKey(repo), async () => {
-            if (await this.checkRemoval(entry, repo, flags.force)) {
-              await this.gitRequired(repo.source, ["worktree", "remove", ...(flags.force ? ["--force"] : []), "--", repo.path], "Git refused to remove the verified worktree");
-            }
-            repo.removed = true;
-            this.save(entry);
-          }, 20);
-        }
-      }
-      if (flags.removeWorktrees && entry.repos.every(({ removed }) => removed)) {
-        const worktrees = join(entry.worktreeRoot, entry.id);
-        if (existsSync(worktrees)) {
-          directory(worktrees);
-          try { rmdirSync(worktrees); } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error;
+    }
+    if (flags.removeWorktrees) {
+      for (const repo of entry.repos.filter(({ removed }) => !removed)) {
+        this.step(entry, "remove-worktree:" + repo.name);
+        await this.lock(await this.repoLockKey(repo), async () => {
+          if (await this.checkRemoval(entry, repo, flags.force)) {
+            await this.gitRequired(repo.source, ["worktree", "remove", ...(flags.force ? ["--force"] : []), "--", repo.path], "Git refused to remove the verified worktree");
           }
+          repo.removed = true;
+          this.save(entry);
+        }, 20);
+      }
+    }
+    if (flags.removeWorktrees && entry.repos.every(({ removed }) => removed)) {
+      const worktrees = join(entry.worktreeRoot, entry.id);
+      if (existsSync(worktrees)) {
+        directory(worktrees);
+        try { rmdirSync(worktrees); } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error;
         }
       }
-      entry.observed = "destroyed";
-    });
+    }
+    delete entry.pendingDestroy;
+    entry.observed = "destroyed";
   }
 
   private async checkRemoval(entry: RecordEntry, repo: EnvironmentRepo, force = false): Promise<boolean> {
@@ -815,7 +858,7 @@ export class Environments {
               entry.operation.updatedAt = now();
             } else {
               entry.observationError = await this.observe(entry);
-              if (entry.desired === "destroyed" && entry.observed === "degraded" && entry.operation?.state === "interrupted") {
+              if (!entry.pendingDestroy && entry.desired === "destroyed" && entry.observed === "degraded" && entry.operation?.state === "interrupted") {
                 await this.stopEntry(entry);
                 await this.docker.remove(entry.resources, false);
                 entry.resources = await this.docker.inspect(entry);
