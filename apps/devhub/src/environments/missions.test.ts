@@ -166,3 +166,15 @@ test("integration pins both repositories and never changes the contributors on s
   expect(original.split("\n").every((line) => git(app, "show-ref").includes(line))).toBe(true);
   expect(calls).not.toContain("docker");
 });
+
+test("mixed ownership retires only the additional checkout made by DevHub", async () => {
+  const web = createSource("web");
+  configure({ app, web });
+  const result = await environments.create({ ...request, worktrees: { app } });
+  const managed = result.repos.find((repo) => repo.name === "web")!;
+  expect(existsSync(managed.path)).toBe(true);
+  expect((await environments.destroy(result.id, { removeWorktrees: true })).observed).toBe("destroyed");
+  expect(existsSync(managed.path)).toBe(false);
+  expect(git(web, "rev-parse", managed.branch)).toBe(managed.sha);
+  expect(readFileSync(join(app, "file"), "utf8")).toBe("base\n");
+});

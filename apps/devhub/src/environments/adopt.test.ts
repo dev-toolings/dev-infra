@@ -6,6 +6,7 @@ import type { Executor } from "@devhub/contracts";
 import { Catalog } from "../catalog";
 import { execCommand } from "../runtime/executor";
 import { adoptedRecipe, adoptProject } from "./adopt";
+import { Environments } from "./index";
 
 const fixtures: (() => void)[] = [];
 afterEach(() => { for (const close of fixtures.splice(0)) close(); });
@@ -110,4 +111,35 @@ test("adoption rejects a private env_file and literal corrections before calling
   writeFileSync(f.corrections, JSON.stringify({ routes: [], compose: { vars: { DATABASE_URL: f.secret } } }));
   await expect(adoptProject(f, "fixture", { corrections: f.corrections, apply: true })).rejects.toThrow("unknown field");
   expect(adoptedRecipe(f.catalog, "fixture")).toBeUndefined();
+});
+
+test("approved data, steps and profiles are usable for a mission, and a file recipe takes precedence", async () => {
+  const f = await fixture();
+  const previous = process.env.DEVHUB_RECIPE_DIR;
+  const dir = join(f.stateDir, "local-recipes");
+  process.env.DEVHUB_RECIPE_DIR = dir;
+  try {
+    const environments = new Environments({ ...f, infraDir: join(f.stateDir, "..", "infra") });
+    writeFileSync(f.corrections, JSON.stringify({
+      routes: [], steps: [{ id: "suite", phase: "test", service: "web", argv: ["nginx", "-t"] }],
+      testServices: ["web"], data: { postgres: "postgres:17-alpine", redis: "redis:7-alpine" }, dataClients: ["web"],
+    }));
+    expect((await environments.adopt("fixture", { apply: true, corrections: f.corrections })).applied).toBe(true);
+    const input = { project: "fixture", feature: "work", mission: "T-1" };
+    const plan = await environments.plan({ ...input, profile: "tests" });
+    expect(plan).toMatchObject({ isolation: "dedicated", data: ["postgres", "redis"], services: ["web"], databaseMode: "private" });
+    expect(JSON.stringify(plan).includes(f.secret)).toBe(false);
+    expect(environments.list()).toEqual([]);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "fixture.json"), JSON.stringify({
+      version: 1, repositories: { app: { path: f.repo, ref: "HEAD" } },
+      compose: { repository: "app", files: [{ repository: "app", path: "compose.yml" }], services: ["manual"] },
+    }));
+    expect((await environments.plan(input)).services).toEqual(["manual"]);
+    await expect(environments.adopt("fixture", { apply: true, corrections: f.corrections })).rejects.toMatchObject({ code: "recipe_conflict" });
+    expect((await f.git("status", "--porcelain")).trim()).toBe("");
+  } finally {
+    if (previous === undefined) delete process.env.DEVHUB_RECIPE_DIR;
+    else process.env.DEVHUB_RECIPE_DIR = previous;
+  }
 });

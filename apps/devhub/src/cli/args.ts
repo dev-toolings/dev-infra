@@ -215,7 +215,7 @@ const COMMAND_USAGE: Record<string, string> = {
   "project logs": "Usage: devhub project logs ID [--component ID] [--limit 1..1000] [--cursor N] [--follow] [--json]",
   env: "Usage: devhub env <plan|attach|handoff|integrate|adopt|machine|bind|list|create|status|start|resume|stop|destroy|logs|exec|test|preview|reconcile|doctor|recipes|timer-install>\nUse --here instead of ID inside an attached or managed checkout.",
   "env bind": "Usage: devhub env bind ID TEMPLATE --repo NAME=PATH... [--apply] [--json]\nPreview a hardened local recipe. Repeat --repo for each repository. Only --apply writes a recipe.",
-  "env create": "Usage: devhub env create PROJECT [FEATURE] [--feature FEATURE] [--mission TICKET] [--profile code|tests|application] [--base REF] [--ref NAME=REF]... [--branch NAME=BRANCH]... [--new-branch BRANCH] [--allow-native] [--build] [--idempotency-key KEY] [--json]",
+  "env create": "Usage: devhub env create PROJECT [FEATURE] [--feature FEATURE] [--mission TICKET] [--profile code|tests|application] [--base REF] [--ref NAME=REF]... [--branch NAME=BRANCH]... [--new-branch BRANCH] [--allow-native] [--copy-database] [--build] [--idempotency-key KEY] [--json]",
   "env plan": "Usage: devhub env plan [PROJECT] [--feature FEATURE] [--mission TICKET] [--profile code|tests|application] [--here] [--repo NAME=PATH]... [--ref NAME=REF]... [--merge NAME=REF]... [--new-branch BRANCH] [--json]\nResolve Git revisions and service selection without creating a checkout or starting services.",
   "env attach": "Usage: devhub env attach [--project PROJECT] --mission TICKET [--here] [--repo NAME=PATH]... [--profile code|tests|application] [--allow-native] [--json]\nUse an existing Git checkout. The default profile is code. Its files remain yours.",
   "env integrate": "Usage: devhub env integrate PROJECT [--feature FEATURE] [--mission TICKET] [--profile code|tests|application] [--base REF] [--ref NAME=REF]... [--merge NAME=REF]... [--json]\nCombine pinned commits in argument order in new worktrees.",
@@ -675,7 +675,7 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
         ? { repo: { kind: "value", repeat: true }, apply: { kind: "boolean" } }
         : { feature: { kind: "value" }, base: { kind: "value" }, ref: { kind: "value", repeat: true }, branch: { kind: "value", repeat: true },
           build: { kind: "boolean" }, "idempotency-key": { kind: "value" }, mission: { kind: "value" }, profile: { kind: "value" },
-          "new-branch": { kind: "value" }, "allow-native": { kind: "boolean" }, merge: { kind: "value", repeat: true },
+          "new-branch": { kind: "value" }, "allow-native": { kind: "boolean" }, "copy-database": { kind: "boolean" }, merge: { kind: "value", repeat: true },
           here: { kind: "boolean" }, project: { kind: "value" }, repo: { kind: "value", repeat: true } });
       const entries = (name: string): [string, string][] => {
         const values = parsed.values.get(name);
@@ -716,6 +716,7 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
         refs["*"] = base;
       }
       if (newBranch && (attaching || Object.keys(branches).length)) usageError("Use --new-branch without existing checkouts or branches.");
+      if (parsed.flags.has("copy-database") && action !== "create" && action !== "plan") usageError("Use --copy-database for a managed project only.");
       const integrate: Record<string, string[]> = Object.create(null);
       for (const [name, ref] of entries("merge")) (integrate[name] ??= []).push(ref);
       if (action === "integrate" && !Object.keys(integrate).length && !Object.keys(refs).length) usageError("Select integration inputs with --ref or --merge.");
@@ -723,6 +724,7 @@ export function parseCliArgs(argv: string[]): ParsedCommand {
       if (action === "integrate" && Object.keys(branches).length) usageError("Integration uses new worktrees.");
       return { command, action, project, feature, refs, branches, build: parsed.flags.has("build"), idempotencyKey: stringValue(parsed, "idempotency-key"),
         ...(mission ? { mission } : {}), ...(newBranch ? { newBranch } : {}), ...(profile ? { profile } : {}),
+        ...(parsed.flags.has("copy-database") ? { copyDatabase: true } : {}),
         ...(parsed.flags.has("allow-native") ? { allowNative: true } : {}), ...(attaching ? { worktrees: mapped } : {}),
         ...(Object.keys(integrate).length ? { integrate } : {}), json: parsed.json };
     }

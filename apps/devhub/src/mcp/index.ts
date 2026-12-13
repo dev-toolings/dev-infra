@@ -164,6 +164,7 @@ export function mcpTools(services: AppServices, scope?: McpScope): Tool[] {
           project: plan.project, feature: plan.feature, mission: plan.mission, profile: plan.profile,
           repos: plan.repos.map(({ name, ref, sha, branch }) => ({ name, ref, sha, branch })),
           services: plan.services, data: plan.data, routes: plan.routes, resources: plan.resources, isolation: plan.isolation,
+          internet: plan.internet, dataImages: plan.dataImages, nativeServices: plan.nativeServices, databaseMode: plan.databaseMode,
         };
       },
     },

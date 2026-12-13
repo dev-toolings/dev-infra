@@ -2,11 +2,12 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
-import { DevHubError, type CatalogPort, type Component, type Executor, type Project } from "@devhub/contracts";
+import { DevHubError, type CatalogPort, type Component, type DataService, type Executor, type Project } from "@devhub/contracts";
 import { databaseName } from "../imports";
 import { proxyHost } from "../proxy";
 import { managedEntry } from "../runtime/mounts";
-import { connectProjectNetwork, projectNetwork } from "../services";
+import { connectProjectNetwork, instanceImage, projectNetwork } from "../services";
+import { validDataImage } from "./data-services";
 import { featureProxyPort, previewHost } from "./docker";
 import { LOCAL_DOCKER_HOST } from "../runtime/executor";
 import type { Environment, Recipe } from "@devhub/contracts";
@@ -45,8 +46,28 @@ export function composeSeconds(value: unknown): number {
   return parts.reduce((total, [, amount, name]) => total + Number(amount) * unit[name as keyof typeof unit], 0);
 }
 
-/** A project DevHub runs in Docker becomes a one-repository recipe on the shared isolation level. */
-export function projectRecipe(project: Project, stateDir: string): Recipe {
+const privateServices: DataService[] = ["postgres", "redis", "rabbitmq", "meilisearch", "mailpit"];
+const connectionKey = /^(?:DEVHUB_DB_PASSWORD|DATABASE_URL|DB_(?:URL|PASSWORD|HOST|PORT|USERNAME|DATABASE)|REDIS_(?:URL|HOST|PORT|PASSWORD)|RABBITMQ_URL|AMQP_URL|MEILISEARCH_(?:URL|API_KEY)|MEILI_(?:URL|MASTER_KEY)|SMTP_(?:HOST|PORT|URL)|MAIL_(?:HOST|PORT)|MAILER_DSN)$/;
+
+function privateImages(infra: string[], infraDir: string): NonNullable<Recipe["data"]> {
+  const data: NonNullable<Recipe["data"]> = {};
+  if (!infra.length) return data;
+  // A default instance follows the actual Compose image. Alternate instances follow the selected version.
+  const defaults = parse(readFileSync(join(infraDir, "compose.yml"), "utf8")).services;
+  for (const container of infra) {
+    const service = privateServices.find((key) => container === "infra-" + key || container.startsWith("infra-" + key + "-"));
+    if (!service || data[service]) return fail("Only one supported private data service of each kind can be derived. Provide an explicit recipe.");
+    const image = container === "infra-" + service
+      ? String(defaults[service]?.image ?? "").replace(/^\$\{[A-Z_]+:-([^}]+)\}$/, "$1")
+      : instanceImage(container);
+    if (!validDataImage(image)) return fail(`Use a pinned ${service} image in a reviewed recipe`);
+    data[service] = image;
+  }
+  return data;
+}
+
+/** Managed missions use empty private stores. Older unscoped requests keep their original project setup. */
+export function projectRecipe(project: Project, stateDir: string, privateInfraDir?: string): Recipe {
   const component = managedComponent(project) ?? fail("Feature environments of a project need a recipe, or a project DevHub runs in Docker (created with devhub new or devhub import)");
   const dir = imported(stateDir, project.id);
   const env = readFileSync(join(dir, "app.env"), "utf8");
@@ -56,13 +77,15 @@ export function projectRecipe(project: Project, stateDir: string): Recipe {
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail("The project app publishes no port");
   // A first start installs dependencies: wait as long as the app's own health check allows, plus a margin.
   const startPeriod = composeSeconds(app.healthcheck?.start_period);
+  const data = privateInfraDir ? privateImages(component.compose!.managed!.infra, privateInfraDir) : undefined;
   return {
     version: 1, repositories: { app: { path: project.root, ref: "HEAD" } },
     compose: { repository: "app", files: [], profiles: [], services: ["app"], vars: {}, secretFiles: {} },
     // The app container's own health check proves readiness: its home page may answer 404.
     routes: [{ path: "/", service: "app", port, healthPath: "/__devhub_health" }], steps: [],
-    shared: { networks: [projectNetwork(project.id, component.compose!.managed!.infra)], volumes: [] },
-    isolation: "shared", capabilities: {}, internet: [], resources: { cpus: 2, memoryMiB: 2048 }, idleMinutes: 1440, localFiles: [],
+    shared: { networks: data ? [] : [projectNetwork(project.id, component.compose!.managed!.infra)], volumes: [] },
+    // The managed app installs dependencies at first startup. No private data service gets this exception.
+    isolation: data ? "dedicated" : "shared", data, capabilities: {}, internet: data ? ["app"] : [], resources: { cpus: 2, memoryMiB: 2048 }, idleMinutes: 1440, localFiles: [],
     previewDomain: projectDomain(project.id), generated: { project: project.id }, readySeconds: Math.max(90, startPeriod + 30),
   };
 }
@@ -111,10 +134,11 @@ export async function prepareProject(options: Options, entry: Entry, sourceDir: 
   const parent = catalog.getProject(entry.recipe.generated!.project);
   const component = managedComponent(parent) ?? fail("The source project is no longer run by DevHub in Docker");
   const repo = entry.repos[0]!;
+  const dedicated = entry.recipe.isolation === "dedicated";
   const from = imported(stateDir, parent.id);
   if (!existsSync(join(sourceDir, "compose.yml"))) {
     const parentEnv = readFileSync(join(from, "app.env"), "utf8"), parentDb = databaseName(parent.id);
-    entry.database = postgresHost(parentEnv, parentDb) ? databaseName(entry.id) : undefined;
+    entry.database = !dedicated && postgresHost(parentEnv, parentDb) ? databaseName(entry.id) : undefined;
     save();
     mkdirSync(join(sourceDir, "build"), { recursive: true, mode: 0o700 });
     for (const file of ["build/Dockerfile", "build/entry.sh"]) if (existsSync(join(from, file))) copyFileSync(join(from, file), join(sourceDir, file));
@@ -123,6 +147,7 @@ export async function prepareProject(options: Options, entry: Entry, sourceDir: 
     app.build.context = app.build.context === parent.root ? repo.path : join(sourceDir, "build");
     app.env_file = [join(sourceDir, "app.env")];
     delete app.ports;
+    if (dedicated) model.networks = { default: {} };
     const script = managedEntry(stateDir, parent.id);
     app.volumes = app.volumes.map((mount: string) => mount.startsWith(`${parent.root}:`) ? `${repo.path}${mount.slice(parent.root.length)}` : mount.replace(script, join(sourceDir, "build", "entry.sh")));
     // Docker would otherwise create the dependencies mount point as root, and a host install would fail.
@@ -131,7 +156,7 @@ export async function prepareProject(options: Options, entry: Entry, sourceDir: 
     const password = randomBytes(24).toString("hex");
     const oldPassword = entry.database ? new Map(envLines(parentEnv)).get("DEVHUB_DB_PASSWORD") ?? fail("The project env file has no DEVHUB_DB_PASSWORD") : "";
     const url = featureUrl(entry, parent.id);
-    const env = envLines(parentEnv).map(([key, value]) => {
+    const env = envLines(parentEnv).filter(([key]) => !dedicated || !connectionKey.test(key)).map(([key, value]) => {
       if (entry.database && key === "DEVHUB_DB_PASSWORD") return `${key}=${password}`;
       if (entry.database && /^postgres(?:ql)?:\/\//.test(value) && value.includes(`/${parentDb}`)) value = value.replaceAll(oldPassword, password).replace(new RegExp(`\\b${parentDb}\\b`, "g"), entry.database);
       if (key === "REDIS_PREFIX" && value === `${parent.id}:`) value = `${entry.id}:`;
@@ -152,6 +177,7 @@ export async function prepareProject(options: Options, entry: Entry, sourceDir: 
     writeFileSync(`${envFile}.tmp`, current, { mode: 0o600 });
     renameSync(`${envFile}.tmp`, envFile);
   }
+  if (dedicated) return;
   await connectProjectNetwork(run, parent.id, component.compose!.managed!.infra);
   if (!entry.database || entry.bootstrap["database-copy"] === "done") return;
   const host = databaseHost(options, entry, sourceDir) ?? fail("No Postgres address found in the feature env file");

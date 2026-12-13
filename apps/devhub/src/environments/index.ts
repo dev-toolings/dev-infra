@@ -1,4 +1,4 @@
-import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, statfsSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -173,7 +173,7 @@ export class Environments {
     return adoptProject(this.options, project, options);
   }
   /** An explicit file wins, followed by reviewed adoption and finally managed project defaults. */
-  private recipe(name: string, codeOnly = false): Recipe {
+  private recipe(name: string, codeOnly = false, privateStores = false): Recipe {
     // A project ID can take forms a recipe ID cannot (my_app): only a valid recipe ID is looked up as a file.
     try { if (recipeId.test(name)) return readRecipe(this.recipeDirectory, name); } catch (error) {
       if (!(error instanceof DevHubError && error.code === "recipe_not_found")) throw error;
@@ -182,7 +182,7 @@ export class Environments {
     if (!project) fail(`No recipe or DevHub project named ${name}`, "recipe_not_found", 404);
     const adopted = adoptedRecipe(this.options.catalog, name);
     if (adopted) return adopted;
-    return codeOnly ? codeRecipe({ app: { path: project.root, ref: "HEAD" } }) : projectRecipe(project, this.options.stateDir);
+    return codeOnly ? codeRecipe({ app: { path: project.root, ref: "HEAD" } }) : projectRecipe(project, this.options.stateDir, privateStores ? this.options.infraDir : undefined);
   }
 
   private worktreeRoot(create = true): string {
@@ -458,11 +458,17 @@ export class Environments {
   }
 
   private async selection(input: CreateEnvironment): Promise<Recipe> {
+    if (input.copyDatabase && input.profile === "code") fail("A code-only checkout cannot copy data", "invalid_option", 400);
     const current = input.worktrees?.["*"];
     if (input.profile === "code" && current && input.project === "checkout-" + sha256(await this.repositoryIdentity(current)).slice(0, 16)) {
       return selectProfile(codeRecipe({ app: { path: current, ref: "HEAD" } }), input);
     }
-    return selectProfile(this.recipe(input.project, input.profile === "code"), input);
+    const privateStores = !input.copyDatabase && !!(input.mission || input.profile || input.integrate);
+    const recipe = this.recipe(input.project, input.profile === "code", privateStores);
+    if (input.copyDatabase && (!recipe.generated || input.profile === "tests" || input.worktrees || input.integrate)) {
+      fail("--copy-database is only available to a managed Docker application on its project network", "invalid_option", 400);
+    }
+    return selectProfile(recipe, input);
   }
 
   async plan(request: CreateEnvironment): Promise<EnvironmentPlan> {
@@ -472,7 +478,9 @@ export class Environments {
     const repos = await this.resolveRepos("preview", recipe, this.worktreeRoot(false), input, true);
     return { project: input.project, feature: input.feature, mission: input.mission, profile: input.profile ?? "application",
       repos: repos.map(({ name, source, ref, sha, branch, external, dirty, inputs }) => ({ name, source, ref, sha, branch, external, dirty, inputs })),
-      isolation: recipe.isolation, services: recipe.compose.services, data: Object.keys(recipe.data ?? {}), routes: recipe.routes, resources: recipe.resources };
+      isolation: recipe.isolation, services: recipe.compose.services, data: Object.keys(recipe.data ?? {}), routes: recipe.routes, resources: recipe.resources,
+      internet: recipe.internet, dataImages: recipe.data, nativeServices: recipe.native?.map(({ service }) => service),
+      databaseMode: recipe.data?.postgres ? "private" : recipe.generated && recipe.isolation === "shared" ? "copy" : undefined };
   }
 
   async locate(selector: { project?: string; mission?: string; here?: string }): Promise<Environment> {
@@ -490,7 +498,7 @@ export class Environments {
     const input = await this.request(request);
     const feature = input.feature.trim();
     const requestHash = sha256(JSON.stringify({ project: input.project, feature, refs: ordered(input.refs), branches: ordered(input.branches), build: input.build === true,
-      mission: input.mission, profile: input.profile, newBranch: input.newBranch, allowNative: input.allowNative || undefined,
+      mission: input.mission, profile: input.profile, newBranch: input.newBranch, allowNative: input.allowNative || undefined, copyDatabase: input.copyDatabase || undefined,
       worktrees: input.worktrees && ordered(input.worktrees), integrate: input.integrate && ordered(input.integrate) }));
     const keyHash = input.idempotencyKey ? sha256(input.idempotencyKey) : undefined;
     const findPrevious = () => {
@@ -909,9 +917,11 @@ export class Environments {
   }
 
   private async retire(entry: RecordEntry, flags: DestroyOptions): Promise<void> {
+    const owned = entry.repos.filter((repo) => !repo.external);
     if (flags.removeWorktrees) {
+      if (!owned.length && entry.repos.length) fail("This checkout belongs to the caller. Retire without --remove-worktrees.", "external_worktree");
       this.step(entry, "verify-worktrees");
-      for (const repo of entry.repos.filter(({ removed }) => !removed)) await this.checkRemoval(entry, repo, flags.force);
+      for (const repo of owned.filter(({ removed }) => !removed)) await this.checkRemoval(entry, repo, flags.force);
     }
     // Only the operator can replay the request, and only after the worktrees passed the preflight.
     entry.pendingDestroy = { purgeData: flags.purgeData === true, removeWorktrees: flags.removeWorktrees === true, force: flags.force === true };
@@ -926,6 +936,10 @@ export class Environments {
       entry.resources = await this.docker.inspect(entry);
       this.save(entry);
       removePrivateData(this.model(entry));
+      if (entry.recipe.generated && entry.recipe.isolation === "dedicated") {
+        const envFile = join(this.model(entry), "source", "app.env");
+        if (existsSync(envFile) && realpathSync(envFile) === envFile && lstatSync(envFile).isFile()) unlinkSync(envFile);
+      }
     }
     if (flags.purgeData && entry.recipe.generated && entry.database) {
       this.step(entry, "drop-database");
@@ -934,7 +948,7 @@ export class Environments {
       this.save(entry);
     }
     if (flags.removeWorktrees) {
-      for (const repo of entry.repos.filter(({ removed }) => !removed)) {
+      for (const repo of owned.filter(({ removed }) => !removed)) {
         this.step(entry, "remove-worktree:" + repo.name);
         await this.lock(await this.repoLockKey(repo), async () => {
           if (await this.checkRemoval(entry, repo, flags.force)) {
@@ -945,7 +959,7 @@ export class Environments {
         }, 20);
       }
     }
-    if (flags.removeWorktrees && entry.repos.every(({ removed }) => removed)) {
+    if (flags.removeWorktrees && owned.every(({ removed }) => removed)) {
       const worktrees = join(entry.worktreeRoot, entry.id);
       if (existsSync(worktrees)) {
         directory(worktrees);

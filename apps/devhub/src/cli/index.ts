@@ -246,7 +246,7 @@ export async function runCli(argv: string[], services: AppServices, options: Cli
             break;
           case "create": case "plan": case "attach": case "integrate": {
             const { command: _command, action, json: _json, project, refs, branches, idempotencyKey, ...fields } = command;
-            if (!environments.plan && (action !== "create" || fields.mission || fields.newBranch || fields.profile || fields.allowNative)) return unsupported();
+            if (!environments.plan && (action !== "create" || fields.mission || fields.newBranch || fields.profile || fields.allowNative || fields.copyDatabase)) return unsupported();
             const selected = project || (environments.identify ? await environments.identify(process.cwd()) : unsupported());
             const request = { ...fields, project: selected, ...(refs && Object.keys(refs).length ? { refs } : {}),
               ...(branches && Object.keys(branches).length ? { branches } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) };

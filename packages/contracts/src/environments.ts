@@ -66,6 +66,8 @@ export interface CreateEnvironment {
   newBranch?: string;
   /** Trusted operator explicitly allowed the recipe to start host processes. */
   allowNative?: boolean;
+  /** The operator chose the original managed project network and a private copy of its PostgreSQL database. */
+  copyDatabase?: boolean;
   mission?: string;
   profile?: MissionProfile;
   /** Local operator only. A "*" entry matches the current checkout to the recipe. */
@@ -140,6 +142,8 @@ export interface EnvironmentPlan {
   repos: Pick<EnvironmentRepo, "name" | "source" | "ref" | "sha" | "branch" | "external" | "dirty" | "inputs">[];
   services: string[]; data: string[]; routes: Recipe["routes"]; resources: Recipe["resources"];
   isolation: Recipe["isolation"];
+  internet?: string[]; dataImages?: Recipe["data"]; nativeServices?: string[];
+  databaseMode?: "private" | "copy";
 }
 export interface AdoptionPreview {
   project: string;
