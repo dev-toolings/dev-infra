@@ -1,26 +1,17 @@
-# DevHub
+# <img src="apps/web/public/favicon.svg" width="32" height="32" alt=""> DevHub
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Bash](https://img.shields.io/badge/Shell-Bash-4EAA25?logo=gnubash&logoColor=white)
 [![Docs](https://img.shields.io/badge/docs-makfly.github.io%2Fdev--infra-blueviolet)](https://makfly.github.io/dev-infra/)
 
-**Local Docker development infrastructure and agentic Git worktree workflows,
-with shared PostgreSQL, Redis, Meilisearch, Mailpit, RabbitMQ, and isolated
-runtimes for Symfony, Laravel, Next.js, TanStack Start, Hono, and FastAPI DDD.**
+**Run two branches alongside your local app, each with a separate preview and data.
+Share everyday Docker services across your other projects.**
 
-DevHub is a local Docker Compose development hub for running shared
-infrastructure services — PostgreSQL, MySQL, Redis, Meilisearch, Mailpit,
-RabbitMQ — and one-port-per-Git-worktree project runtimes across PHP,
-JavaScript, TypeScript, and Python applications. It replaces per-project
-`docker-compose.yml` duplication with a single Bash CLI (`devhub`) that
-manages shared dev infrastructure, Symfony/Laravel/Next.js/TanStack
-Start/Hono/FastAPI project registration, and isolated Git worktree runtimes
-on their own localhost ports.
-
-It can also initialize an agentic worktree hub for a new or existing codebase:
-generated `CLAUDE.md`/`AGENTS.md` instructions, implementation and review agents,
-orchestration skills, and one isolated Git worktree per implementation lane.
+> [!IMPORTANT]
+> The published `v0.0.3` CLI lacks `devhub env`. For parallel branches, use the
+> [verified source candidate](#install-the-feature-cli) and run `make check-install`.
+> The version string alone cannot identify this unreleased candidate.
 
 DevHub is a Docker Compose development stack controlled by a single Bash CLI.
 Instead of defining database, cache, mail, search, and queue services in every
@@ -29,6 +20,47 @@ a shared Docker network.
 
 Full documentation: [makfly.github.io/dev-infra](https://makfly.github.io/dev-infra/)
 
+DevHub also includes a local project manager (Bun required): approved workspace
+roots, in-place project registration with presets, dependency-aware start/stop,
+status and merged logs, an authenticated loopback API and a React control panel,
+plus image scanning and verified image-reference remediation. See
+[docs/devhub.md](docs/devhub.md) for the full workflow.
+
+`devhub new node shop --root ~/code --apply`, or the panel page `/projects/new`, creates
+a project in Docker or native mode and starts it. See
+[docs/devhub.md](docs/devhub.md#create-a-project).
+
+`devhub import PATH --apply` runs a Hono project with no Compose file in an isolated
+dev container, with its own database, network and port. See
+[docs/devhub.md](docs/devhub.md#import-a-hono-project).
+
+`devhub env bind ID TEMPLATE --repo NAME=PATH` previews a portable recipe for
+approved local checkouts. Add `--apply` to save it outside the project.
+`devhub env create PROJECT --feature NAME` starts a feature environment from a
+versioned recipe. A feature owns its Git worktrees, Compose project and data.
+Reuse the same idempotency key to recover the environment ID and state after
+an interrupted create. The CLI, loopback API and panel expose lifecycle actions. See the
+[Ubuntu setup, preview and Escape API guide](docs/feature-environments.md).
+
+The project manager keeps existing repositories where they are. You approve
+workspace folders, register a project and describe its components. A project can
+combine a Docker backend with a native frontend, or use an existing Compose
+stack. The CLI and the optional React control panel use the same project
+catalog and lifecycle engine.
+
+Projects keep their own Dockerfiles, Compose configuration, application checks
+and data. Shared DevHub services remain a separate infrastructure stack.
+Registering a project does not move it, change its Compose identity or adopt
+unmatched containers. Unregistering removes catalog metadata only.
+
+Project-manager dependencies are installed with Bun using the committed lockfile.
+Native process management targets Linux user systemd services. The controller
+uses a loopback listener and a one-time local pairing code; project execution
+runs trusted local code and does not provide a hostile-code sandbox. Image
+maintenance is a separate, explicit workflow with a source preview, candidate
+validation and activation of the exact validated image. A scan alone does not
+prove that a vulnerability has been corrected.
+
 ## Table of Contents
 
 - [Why DevHub](#why-devhub)
@@ -36,11 +68,11 @@ Full documentation: [makfly.github.io/dev-infra](https://makfly.github.io/dev-in
 - [Profiles](#profiles)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Install the feature CLI](#install-the-feature-cli)
+- [Update and uninstall](#update-and-uninstall)
 - [Quick Start](#quick-start)
-- [Agentic Worktree Workflows](#agentic-worktree-workflows)
 - [CLI Reference](#cli-reference)
 - [Database Management](#database-management)
-- [Project Runtime Overrides](#project-runtime-overrides)
 - [Connecting External Projects](#connecting-external-projects)
 - [Configuration](#configuration)
 - [Troubleshooting](#troubleshooting)
@@ -60,86 +92,78 @@ Built for teams and solo developers working on multiple web applications, APIs,
 or background workers that need common local infrastructure without per-project
 duplication.
 
-```text
-╔══════════════════════════════════════════════════════════════╗
-║ devhub CLI                                                   ║
-║ shared services + project registry + worktree commands       ║
-╚══════════════╤═══════════════════════════════════════════════╝
-               │ writes local config
-               ▼
-┌──────────────────────────────────────────────────────────────┐
-│ data/projects/<project>.env                                  │
-│ docker/<project>/*                                           │
-│ overrides/<project>-app.override.yml                         │
-└──────────────╤───────────────────────────────────────────────┘
-               │ starts runtime
-               ▼
-┌──────────────────────────────────────────────────────────────┐
-│ one project runtime container                                │
-│ worktrees/main -> http://localhost:8101                      │
-│ worktrees/feat-x -> http://localhost:8102                    │
-└──────────────╤───────────────────────────────────────────────┘
-               │ service DNS
-               ▼
-╔══════════════════════════════════════════════════════════════╗
-║ DevHub shared network                                        ║
-║ infra-postgres infra-redis infra-mailpit infra-meilisearch   ║
-╚══════════════════════════════════════════════════════════════╝
-```
-
-Legend: the committed CLI and templates generate local, ignored project runtime
-files. Runtime containers use the shared Docker network to reach DevHub services.
-
 ## Why DevHub
 
-- **Start once, use everywhere** — one `devhub up` replaces duplicate
-  `docker-compose.yml` files across projects.
-- **Stable addresses** — every service has a fixed container name
-  (`infra-postgres`, `infra-redis`, …) and configurable host port.
-- **Profiles** — only run what you need. Core services start by default;
-  RabbitMQ and Node.js are opt-in.
-- **Project runtimes** — Compose override files let each project add its own
-  containers (workers, apps) that join the shared network.
-- **Agentic worktree hubs** — initialize a generated agent workspace where each
-  implementation lane works in its own branch, worktree, port, and database.
-- **Built-in tooling** — database creation, health diagnostics, log tailing, and
-  browser shortcuts from the CLI.
+- **Start once, use everywhere**: share databases, cache, search, mail and queues.
+- **Stable addresses**: fixed `infra-*` container names and configurable host ports.
+- **Two profiles**: `core` and `async`, both started by `devhub up`.
+- **Persistent data**: named volumes survive container replacement.
 
 ## Services
 
 | Service | Container | Port(s) | UI | Profile |
 |---|---|---|---|---|
-| PostgreSQL 16 | `infra-postgres` | `5432` | — | core |
-| MySQL 8 | `infra-mysql` | `3306` | — | core |
-| Redis 7 | `infra-redis` | `6379` | — | core |
+| PostgreSQL 17 | `infra-postgres` | `5432` | - | core |
+| MySQL 8 | `infra-mysql` | `3306` | - | core |
+| MariaDB 12 | `infra-mariadb` | `3307` | - | core |
+| Redis 7 | `infra-redis` | `6379` | - | core |
 | Meilisearch | `infra-meilisearch` | `7700` | [localhost:7700](http://localhost:7700) | core |
 | Mailpit | `infra-mailpit` | `1025` / `8025` | [localhost:8025](http://localhost:8025) | core |
 | Adminer | `infra-adminer` | `9080` | [localhost:9080](http://localhost:9080) | core |
 | Dozzle | `infra-dozzle` | `8888` | [localhost:8888](http://localhost:8888) | core |
-| RabbitMQ 3 | `infra-rabbitmq` | `5672` / `15672` | [localhost:15672](http://localhost:15672) | async |
-| Node.js 22 LTS | `infra-node` | `3002` / `5173` | — | node |
+| RabbitMQ 4 | `infra-rabbitmq` | `5672` / `15672` | [localhost:15672](http://localhost:15672) | async |
+| Caddy 2 | `infra-caddy` | `80` (host network, loopback only) | `http://<project>.localhost` | proxy |
+
+A project can ask for another version of a service. It gets its own instance, created on
+demand and shared by the projects on that version: `infra-postgres-17`, with its own volume
+and a free loopback port. `devhub up`, `down` and `ps` include these instances.
 
 ## Profiles
 
 | Profile | Services | Default |
 |---|---|---|
-| `core` | PostgreSQL, MySQL, Redis, Meilisearch, Mailpit, Adminer, Dozzle | Yes |
+| `core` | PostgreSQL, MySQL, MariaDB, Redis, Meilisearch, Mailpit, Adminer, Dozzle | Yes |
 | `async` | RabbitMQ | Yes |
-| `node` | Node.js 22 LTS | No |
+| `proxy` | Caddy (`http://<project>.localhost`) | No |
 
 ```bash
 devhub up                  # core + async (RabbitMQ)
-devhub up --with node      # core + async + Node.js
 ```
 
 ## Requirements
 
 - Docker Engine 24+ with Compose v2
 - Bash
-- `jq` (for `devhub runtime` / `devhub down-runtime`)
+- `jq` (for `devhub open` and `devhub doctor`)
 - Optional: `make`, `xdg-open` (Linux) or `open` (macOS)
 
 ## Installation
+
+### Install the feature CLI
+
+Use Ubuntu, Git, Bun (tested with 1.4.4), Make, jq, flock, a local Linux Docker
+Engine and Compose 2.30 or later. Verify the SHA-256 against the digest supplied
+with the candidate. Extract into a fresh directory. Keep it in place because
+the installed executable links back to it.
+
+```bash
+sha256sum -c devhub-local.tar.gz.sha256
+mkdir devhub-local
+tar -xzf devhub-local.tar.gz -C devhub-local --strip-components=1
+cd devhub-local
+make install
+export PATH="$HOME/.local/bin:$PATH"
+make check-install
+devhub env bind --help
+```
+
+From a checkout containing this feature, start at `make install`. The check
+reads the installed CLI's capabilities and reports the optional idle timer
+separately. An inactive timer does not prevent use. This path does not start
+the shared stack. Follow the [two-branch handoff](docs/feature-environments.md#portable-recipes)
+to configure an existing app and verify its data.
+
+### Shared services from a published release
 
 **One-liner** (installs the latest release to `~/.local/share/devhub`, no sudo):
 
@@ -151,10 +175,10 @@ Pin a specific version, or track the bleeding-edge `main` branch:
 
 ```bash
 # exact release
-DEVHUB_VERSION=v0.0.1 curl -fsSL https://raw.githubusercontent.com/dev-toolings/dev-infra/main/install-remote.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dev-toolings/dev-infra/main/install-remote.sh | DEVHUB_VERSION=v0.0.1 bash
 
 # always-latest development branch (unpinned, not reproducible)
-DEVHUB_VERSION=main  curl -fsSL https://raw.githubusercontent.com/dev-toolings/dev-infra/main/install-remote.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dev-toolings/dev-infra/main/install-remote.sh | DEVHUB_VERSION=main bash
 ```
 
 `DEVHUB_VERSION` defaults to `latest` (newest published GitHub Release). If no
@@ -163,7 +187,7 @@ release exists yet, the installer falls back to `main` with a warning.
 Custom install path:
 
 ```bash
-DEVHUB_DIR=~/tools/devhub curl -fsSL https://raw.githubusercontent.com/dev-toolings/dev-infra/main/install-remote.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dev-toolings/dev-infra/main/install-remote.sh | DEVHUB_DIR=~/tools/devhub bash
 ```
 
 **Manual** (if you prefer git clone):
@@ -171,7 +195,6 @@ DEVHUB_DIR=~/tools/devhub curl -fsSL https://raw.githubusercontent.com/dev-tooli
 ```bash
 git clone git@github.com:dev-toolings/dev-infra.git dev-infra
 cd dev-infra
-cp .env.example .env
 make install
 ```
 
@@ -184,6 +207,15 @@ To skip shell integration, run the CLI directly:
 ./bin/devhub help
 ```
 
+### Update and uninstall
+
+Verify the next candidate, extract it to a new directory and repeat installation
+and checks there. Keep the previous shared stack's local configuration in its
+original location. Use `make uninstall` from the active checkout to remove the
+CLI link and unmodified shortcut file. The optional source line in `~/.zshrc`
+can be removed manually. Running applications, user state, worktrees and volumes
+stay in place. Stop features you no longer want running before uninstalling.
+
 ## Quick Start
 
 ```bash
@@ -193,154 +225,6 @@ devhub doctor           # health, network, and port diagnostics
 devhub open adminer     # open Adminer in browser
 devhub db create myapp  # create a PostgreSQL database + role
 ```
-
-## Agentic Worktree Workflows
-
-Yes: DevHub can initialize a complete agentic worktree workflow. It registers a
-project once, generates the local runtime and agent workspace, then gives every
-implementation lane its own Git worktree, localhost port, and database context.
-
-Use `devhub project adopt <path>` for an existing checkout, or
-`devhub project init <name> --stack <stack>` for a new or manually registered
-project. Both commands generate the agent workspace at the hub root; open your
-AI coding session there so orchestration can create and manage lanes through
-`devhub wt add`.
-
-Supported stacks:
-
-```text
-symfony
-laravel
-nextjs
-tanstack-start
-hono
-fastapi-ddd
-```
-
-### Adopt an existing project in one command
-
-`devhub project adopt` migrates an existing Git checkout into a clean worktree
-hub: it detects the stack (root or `apps/*`/`packages/*` workspace), makes a
-bare clone next to the source (`<path>-hub/repo.git`), registers the project,
-creates the `main` worktree on its own port and database, carries the untracked
-`.env`/`.env.local` files over, and generates an agent workspace at the hub
-root: `CLAUDE.md`/`AGENTS.md` (worktree rules), `.claude/agents/`
-(implementer lanes + read-only security/perf reviewers), `.claude/skills/`
-(`/orchestrate`, `/orchestrate-fast` — one implementation lane = one worktree)
-and `.claude/settings.json` (devhub command allowlist). Open an AI session at
-the hub root and it orchestrates work through `devhub wt add`.
-`devhub project init` generates the same workspace.
-
-A hub `Makefile` is generated too, with the project name baked in:
-
-```bash
-make run            # devhub runtime <project>
-make urls           # test URLs per worktree (all apps)
-make add BRANCH=feat/x
-make rm SLUG=feat-x
-make pr BRANCH=feat/x   # push + gh pr create
-```
-
-```bash
-devhub project adopt ~/projects/legacy-app
-# monorepo with several apps? adopted as-is (multi-app runtime), or pick one:
-devhub project adopt ~/projects/monorepo --stack nextjs
-```
-
-When several apps are detected (e.g. `apps/web` Next.js + `apps/api` FastAPI),
-the project is adopted in **multi-app** mode: one polyglot runtime image
-(bun + Python), one port per app per worktree, and cross-app URLs injected in
-each app's env file (`DEVHUB_<APP>_URL`, plus `API_URL`/`NEXT_PUBLIC_API_URL`
-when an app is named `api`). `wt add --json` then returns an `apps` port map.
-PHP stacks are excluded from multi-app mode (use `--stack` to pick one app).
-
-The source checkout is left untouched; uncommitted changes stay there and are
-reported at the end. Options: `--name`, `--stack`, `--root`, `--base`,
-`--dev-command`, `--port-start`, `--port-end`, `--runtime-port`.
-
-### Register a project manually
-
-Register an existing Symfony API project:
-
-```bash
-devhub project init acme-api \
-  --stack symfony \
-  --root ~/projects/acme-api \
-  --repo ~/projects/acme/api \
-  --base develop
-
-devhub wt add acme-api feat/payment develop
-devhub runtime acme-api
-devhub wt list acme-api
-```
-
-Create a new FastAPI project with a minimal DDD scaffold:
-
-```bash
-mkdir -p ~/dev
-cd ~/dev
-devhub project init billing-api --stack fastapi-ddd
-devhub runtime billing-api
-```
-
-By default, `devhub project init <name>` creates the project runtime root in the
-current directory as `./<name>`. Use `--root <path>` only when you want a
-different location.
-
-Common project examples:
-
-```bash
-devhub project init crm-api --stack laravel --repo git@github.com:org/crm-api.git
-devhub project init webapp --stack nextjs --repo git@github.com:org/webapp.git
-devhub project init console --stack tanstack-start --repo git@github.com:org/console.git
-devhub project init edge-api --stack hono --repo git@github.com:org/edge-api.git
-```
-
-Add worktrees after registration:
-
-```bash
-devhub wt add webapp main origin/main
-devhub wt add webapp feat/search origin/main
-devhub wt list webapp
-```
-
-Generated local files:
-
-```text
-data/projects/<project>.env
-docker/<project>/*
-overrides/<project>-app.override.yml
-```
-
-These files are intentionally ignored by Git. Committed templates live in
-`templates/<stack>/`.
-
-### Machine-readable output
-
-`wt add`, `wt list`, `wt status`, `wt conflicts`, `wt rm`, and `project list`
-accept `--json` and print a single JSON object (schema version `"v":1`,
-additive evolution only) on stdout, so scripts and coding agents can drive
-DevHub without parsing tables:
-
-```bash
-devhub wt add webapp feat/search --json
-{"v":1,"status":"created","project":"webapp","slug":"feat-search","port":8102,...}
-```
-
-Exit codes:
-
-| Command | Code | Meaning |
-|---|---|---|
-| `wt add` | `0` | Worktree created |
-| `wt add` | `3` | Already registered — the existing entry is re-printed with `--json` |
-| `wt add` | `4` | No free port left in the project range |
-| `wt rm` | `5` | Worktree has uncommitted or untracked changes (re-run with `--force`) |
-| `wt conflicts` | `6` | Two lanes changed the same file, a lane changed outside its `--owns` fence, or migrations were touched by more than one lane |
-
-`wt add` also provisions the per-worktree PostgreSQL database and role when
-`infra-postgres` is running; the result is reported as `db_provisioned` in
-the JSON output. Concurrent `wt add`/`wt rm` calls are serialized with a
-lock on the project port registry.
 
 ## CLI Reference
 
@@ -355,30 +239,28 @@ lock on the project port registry.
 | `devhub db create <db> [user] [pass]` | Create PostgreSQL database and role |
 | `devhub db import [args]` | Run custom import script (`data/scripts/import-db.sh` or `DEVHUB_IMPORT_SCRIPT`) |
 | `devhub db list` | List PostgreSQL databases |
-| `devhub project init <name> --stack <stack>` | Register/generate a worktree-enabled project runtime |
-| `devhub project adopt <path>` | One-shot adoption of an existing Git checkout into a worktree hub |
-| `devhub project list` | List registered local projects |
-| `devhub project show <name>` | Show a local project registry file |
-| `devhub wt add <project> <branch> [base] [--group <slug>] [--owns <glob>]` | Create/register a Git worktree on the next free port; tag it to a mission group and declare its file fence |
-| `devhub wt list <project> [--group <slug>]` | List worktree URLs for a project, optionally filtered by mission group |
-| `devhub wt status <project> [slug]` | Show http/db/runtime state per worktree |
-| `devhub wt conflicts <project> [--group <slug>] [--against <ref>]` | Report lanes that changed the same files, left their `--owns` fence, or clash on migrations |
-| `devhub wt rm <project> <slug> [--force]` | Remove a registered project worktree |
-| `devhub runtime <project>` | Start a project runtime override |
-| `devhub down-runtime <project>` | Stop a project runtime |
 | `devhub doctor` | Diagnostics: health, network, ports |
 | `devhub help` | Show help |
+| `devhub root add\|list\|remove` | Approve workspace folders for the project manager |
+| `devhub new <stack> <name> --root <path>` | Create a project and start it |
+| `devhub import <path> [--apply]` | Run a Hono project in an isolated dev container |
+| `devhub project discover\|add\|list\|show\|remove` | Detect and register projects in place |
+| `devhub project start\|stop\|restart\|check\|status\|logs <id>` | Project lifecycle, status and merged logs |
+| `devhub env create\|list\|status\|start\|stop\|destroy` | Feature environments: from a recipe, or from a DevHub project with a copy of its database |
+| `devhub exec <project> [--timeout S] -- <command>` | Run a command in the app container of a Docker project |
+| `devhub proxy sync` | Write the Caddy sites of every project and reload Caddy |
+| `devhub mcp` | MCP server on stdio for coding agents: projects, features, logs, exec |
+| `devhub maintenance inventory\|scan\|scans\|changes\|preview\|apply\|validate\|activate` | Docker inventory, image scans and remediation |
+| `devhub serve [--port 8040] [--dev \| --dev-origin URL]` / `devhub pair` | Loopback control panel API and one-time pairing code; `--dev` also starts the Vite panel on 5175 (reused if already running) |
 
 **Make shortcuts:**
 
 ```bash
-make up                          # start core + async
-make up-async                    # same as `make up` (kept for compat)
-make down                        # stop all
+make dev                         # start core + async, then the control panel (Vite on 5175) and its API
+make stop                        # stop all, keep volumes
 make ps                          # status
 make doctor                      # diagnostics
-make runtime PROJECT=myproject   # start project runtime
-make down-runtime PROJECT=myproject
+make pair                        # one-time pairing code for the panel
 ```
 
 ## Database Management
@@ -394,51 +276,11 @@ Default connection strings:
 ```text
 PostgreSQL  postgres://test:test@localhost:5432/devhub
 MySQL       mysql://test:test@localhost:3306/trading
+MariaDB     mysql://root:root@localhost:3307
 Redis       redis://localhost:6379
 Meilisearch http://localhost:7700
 Mailpit     smtp://localhost:1025
 ```
-
-## Project Runtime Overrides
-
-Add project-specific containers via Compose override files in `overrides/`:
-
-```text
-overrides/<project>-app.override.yml
-```
-
-```bash
-devhub runtime myproject       # start
-devhub down-runtime myproject  # stop
-```
-
-Example override file:
-
-```yaml
-services:
-  myproject-worker:
-    image: node:22-alpine
-    container_name: myproject-worker
-    command: ["sh", "-lc", "bun install && bun run dev"]
-    volumes:
-      - /path/to/project:/workspace
-    working_dir: /workspace
-    environment:
-      - DATABASE_URL=postgres://test:test@infra-postgres:5432/myproject
-      - REDIS_URL=redis://infra-redis:6379
-    ports:
-      - "3010:3000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - dev-shared-net
-```
-
-Override files are local by convention — the repository keeps only a `.gitkeep`
-placeholder in `overrides/`.
 
 ## Connecting External Projects
 
@@ -455,6 +297,10 @@ networks:
 Then reference services by container name: `infra-postgres`, `infra-mysql`,
 `infra-redis`, `infra-meilisearch`, `infra-mailpit`, `infra-rabbitmq`.
 
+The existing `data/scripts/connect-project-network.sh <container>` helper can
+connect a running application container to `dev-shared-net`. Application lifecycle
+is managed in its own repository.
+
 ## Configuration
 
 Copy `.env.example` to `.env` and override any default:
@@ -463,17 +309,77 @@ Copy `.env.example` to `.env` and override any default:
 cp .env.example .env
 ```
 
-All ports, credentials, and image tags are configurable. Common variables:
+Ports and service credentials are configurable; `MEILI_IMAGE` overrides the search image. Common variables:
 
 ```dotenv
 POSTGRES_PORT=5432
+MYSQL_PORT=3306
 MYSQL_ROOT_PASSWORD=root
+MARIADB_PORT=3307
+MARIADB_ROOT_PASSWORD=root
 REDIS_PORT=6379
 MEILI_PORT=7700
 MAILPIT_UI_PORT=8025
-NODE_PORT=3002
-VITE_PORT=5173
 ```
+
+### Redis ACL provisioning
+
+`REDIS_ACL_FILE` is a path **inside the Redis container**, normally under `/data`
+(the existing named volume). Leave it empty on a fresh local installation to use
+Redis's built-in default user. This default permits unauthenticated access from
+localhost and containers on the shared network.
+
+For an ACL deployment, provision a private ACL file in that volume, readable by
+the Redis user, then set `REDIS_ACL_FILE=/data/users.acl` in the ignored `.env`.
+Do not commit ACL contents or credentials. A configured missing or invalid file
+must fail startup; DevHub never silently disables it or creates replacement rules.
+Existing deployments must keep their current path and users. Changing users with
+`ACL SETUSER` requires `ACL SAVE` for persistence when using an external ACL file
+([Redis ACL documentation](https://redis.io/docs/latest/management/security/acl/)).
+The default health probe requires that the default user can execute `PING`.
+
+### RabbitMQ identity and logs
+
+RabbitMQ uses hostname `infra-rabbitmq`, node `rabbit@infra-rabbitmq` and the
+existing `/var/lib/rabbitmq` volume. Keep that identity when recreating a container;
+changing it can select an empty node directory. No temporary override is needed.
+
+All nine services use `json-file` logs with at most three files of 10 MiB each.
+Mailpit, Adminer and Dozzle are pinned to the versions and image digests observed
+on this host, without an upgrade. These settings apply on a later container
+recreation, not to containers already running.
+
+The local consolidation inventory and pending application changes are recorded
+in [the maintenance report](docs/maintenance.md).
+
+### Validation
+
+```bash
+for script in bin/devhub install-remote.sh data/scripts/*.sh; do bash -n "$script"; done
+shellcheck -x --severity=warning bin/devhub install-remote.sh data/scripts/*.sh
+for profiles in core async core,async proxy; do
+  COMPOSE_PROFILES="$profiles" docker compose --env-file .env.example -f compose.yml config --quiet
+done
+bats tests
+```
+
+The project-manager source has separate static and backend checks:
+
+```bash
+bun install --frozen-lockfile
+bun run typecheck
+python3 tests/backend-isolated.py
+python3 tests/infra-contract.py
+```
+
+These checks do not start the controller, compile the frontend or recreate
+containers. The infrastructure contract renders the retained profiles and
+compares names, ports, mounts, network and RabbitMQ identity with the baseline.
+
+Install ShellCheck and Bats to run these checks. CLI tests simulate Docker and
+never change running services. `doctor` returns nonzero for missing, stopped,
+starting or unhealthy services and missing networks, while still printing ports.
+Services without a healthcheck are accepted when running.
 
 ## Troubleshooting
 
@@ -483,9 +389,9 @@ devhub ps              # container status
 devhub logs postgres   # follow a single service
 ```
 
-- **Network missing** — `devhub up`, `devhub db create`, and `devhub doctor`
-  auto-create `dev-shared-net`.
-- **Port conflict** — edit `.env` and change the matching `*_PORT` variable.
+- **Network missing**: `devhub up` and `devhub db create` create `dev-shared-net`.
+  `devhub doctor` only inspects it and returns a failure when it is missing.
+- **Port conflict**: edit `.env` and change the matching `*_PORT` variable.
 
 ## Releasing
 
@@ -515,7 +421,7 @@ user-facing changes in `CHANGELOG.md`.
 This stack is for **local development only**. Default credentials in
 `.env.example` are intentionally simple. `.env` is gitignored and stays local.
 Dozzle mounts the Docker socket for log access. Named volumes hold developer
-data — do not remove them unless you want to delete local databases.
+data: do not remove them unless you want to delete local databases.
 
 ## License
 

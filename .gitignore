@@ -24,17 +24,15 @@ Thumbs.db
 # Package managers
 node_modules/
 
-# Docker generated files (never push content)
-/docker/*
-!/docker/.gitkeep
-
-# Local overrides (never push content)
-/overrides/*
-!/overrides/.gitkeep
-
-# Local project registry (never push project paths/ports)
-/data/projects/*.env
-!/data/projects/.gitkeep
-
 # Scripts (private - never push)
 /scripts/
+
+# Generated application output and local controller state
+apps/web/dist/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Caddy sites written by devhub proxy sync
+/data/caddy/sites/*.caddy
+/data/caddy/sites/*.caddy.tmp

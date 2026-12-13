@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "repositories": {
+    "app": { "path": "/ABSOLUTE/PATH/TO/app", "ref": "HEAD" }
+  },
+  "compose": {
+    "repository": "app",
+    "files": [{ "repository": "app", "path": "compose.yml" }],
+    "services": ["app", "db"]
+  },
+  "isolation": "hardened",
+  "capabilities": {
+    "db": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+  },
+  "routes": [
+    { "path": "/", "service": "app", "port": 8080, "healthPath": "/" }
+  ],
+  "steps": [
+    {
+      "id": "app-database",
+      "phase": "test",
+      "service": "app",
+      "argv": [
+        "php", "-r",
+        "$db = new PDO('pgsql:host=db;dbname=example', 'postgres', trim(file_get_contents('/run/local-login/password'))); exit($db->query('SELECT 1')->fetchColumn() == 1 ? 0 : 1);"
+      ]
+    }
+  ],
+  "resources": { "cpus": 1, "memoryMiB": 256 },
+  "idleMinutes": 60
+}

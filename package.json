@@ -1,13 +1,24 @@
 {
-  "name": "dev-infra",
+  "name": "devhub",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "docs:build": "tailwindcss -i ./docs/input.css -o ./docs/styles.css --minify",
-    "docs:watch": "tailwindcss -i ./docs/input.css -o ./docs/styles.css --watch"
+    "docs:watch": "tailwindcss -i ./docs/input.css -o ./docs/styles.css --watch",
+    "typecheck": "tsc --noEmit -p apps/devhub/tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json",
+    "test:backend": "bun test apps/devhub/src",
+    "check:scaffolds": "bun run tools/check-scaffolds.ts",
+    "devhub": "bun apps/devhub/src/main.ts",
+    "web:dev": "bun run --cwd apps/web dev",
+    "web:build": "bun run --cwd apps/web build"
   },
   "devDependencies": {
-    "@tailwindcss/cli": "^4.3.2",
-    "tailwindcss": "^4.3.2"
+    "@tailwindcss/cli": "4.3.2",
+    "tailwindcss": "4.3.2",
+    "typescript": "7.0.2"
   }
 }

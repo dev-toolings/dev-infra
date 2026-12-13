@@ -59,7 +59,7 @@ resolve_ref() {
       tag="$(curl -fsSL "https://api.github.com/repos/${REPO_SLUG}/releases/latest" \
         | jq -r '.tag_name // empty')"
       if [ -z "$tag" ]; then
-        warn "No published release found — falling back to 'main'."
+        warn "No published release found; falling back to 'main'."
         REF="main"; REF_KIND="branch"
       else
         REF="$tag"; REF_KIND="tag"
@@ -99,7 +99,7 @@ download() {
     info "Cloning $REF via git..."
     git clone --depth 1 --branch "$REF" "$REPO_URL" "$DEVHUB_DIR"
   else
-    info "git not found — downloading tarball..."
+    info "git not found; downloading tarball..."
     mkdir -p "$DEVHUB_DIR"
     local tarball_url
     if [ "$REF_KIND" = "branch" ]; then
@@ -112,6 +112,12 @@ download() {
 }
 
 install_cli() {
+  # A current checkout owns its installation and uninstall contract.
+  if [[ -f "$DEVHUB_DIR/data/scripts/devhub.zsh" && -x "$DEVHUB_DIR/data/scripts/install.sh" ]]; then
+    "$DEVHUB_DIR/data/scripts/install.sh"
+    return
+  fi
+  warn "This revision lacks portable feature recipes. For env bind, install the verified local candidate with make install."
   mkdir -p "$BIN_DIR" "$ZSH_SNIPPET_DIR"
 
   if [ ! -f "$DEVHUB_DIR/.env" ] && [ -f "$DEVHUB_DIR/.env.example" ]; then
@@ -120,9 +126,15 @@ install_cli() {
   fi
 
   chmod +x "$DEVHUB_DIR/bin/devhub"
+  if ! command -v bun >/dev/null 2>&1; then
+    warn "Bun is required for project management. Install it for your user with: curl -fsSL https://bun.sh/install | bash"
+    exit 1
+  fi
+  (cd "$DEVHUB_DIR" && bun install --frozen-lockfile)
   ln -sfn "$DEVHUB_DIR/bin/devhub" "$BIN_DIR/devhub"
 
-  cat > "$ZSH_SNIPPET_FILE" <<'ZSH'
+  if [[ ! -e "$ZSH_SNIPPET_FILE" && ! -L "$ZSH_SNIPPET_FILE" ]]; then
+    cat > "$ZSH_SNIPPET_FILE" <<'ZSH'
 # Shared Docker Dev Hub shortcuts
 function devhub() { "$HOME/.local/bin/devhub" "$@"; }
 alias dh='devhub'
@@ -130,6 +142,7 @@ alias dhup='devhub up'
 alias dhps='devhub ps'
 alias dhdown='devhub down'
 ZSH
+  fi
 
   SOURCE_LINE='[ -f "$HOME/.config/devhub/devhub.zsh" ] && source "$HOME/.config/devhub/devhub.zsh"'
   if [ -f "$HOME/.zshrc" ] && ! grep -Fq "$SOURCE_LINE" "$HOME/.zshrc"; then
@@ -159,7 +172,7 @@ summary() {
 
 main() {
   echo ""
-  printf "${BOLD}DevHub — Local Docker Development Infrastructure${RESET}\n"
+  printf "${BOLD}DevHub: Local Docker Development Infrastructure${RESET}\n"
   echo ""
 
   preflight
