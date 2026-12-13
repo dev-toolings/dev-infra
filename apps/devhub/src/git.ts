@@ -8,7 +8,10 @@ import { DevHubError } from "@devhub/contracts";
 const prefix = ["git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=", "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "log.showSignature=false", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false"];
 const trustedOptions = new WeakSet<object>();
 export const isTrustedGitOptions = (options?: ExecOptions): boolean => !!options && trustedOptions.has(options);
-const commands = new Set(["init", "rev-parse", "config", "status", "diff", "switch", "checkout", "branch", "add", "commit", "restore", "worktree", "show", "log", "ls-files", "check-ref-format", "symbolic-ref"]);
+const commands = new Set(["init", "rev-parse", "config", "status", "diff", "switch", "checkout", "branch", "add", "commit", "restore", "worktree", "show", "log", "ls-files", "check-ref-format", "symbolic-ref", "cat-file", "merge-tree", "commit-tree"]);
+const integrationCommands = new Set(["cat-file", "merge-tree", "commit-tree"]);
+const integrationDate = "2000-01-01T00:00:00Z";
+export const gitObjectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Run Git with fixed config and refuse external repository execution hooks. */
 export async function gitRun(run: Executor, argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
@@ -30,7 +33,8 @@ export async function gitRun(run: Executor, argv: string[], options: ExecOptions
   }
   const verb = argv[offset];
   if (!verb || !commands.has(verb)) throw new DevHubError("Explicit Git command required");
-  if (!["init", "rev-parse", "config", "check-ref-format"].includes(verb)) {
+  if (verb === "commit-tree") Object.assign(env, { GIT_AUTHOR_DATE: integrationDate, GIT_COMMITTER_DATE: integrationDate });
+  if (!["init", "rev-parse", "config", "check-ref-format"].includes(verb) || (verb === "rev-parse" && argv.includes("--show-toplevel"))) {
     const check = await run([...prefix, ...location, "config", "--no-includes", "--name-only", "--get-regexp", "^(core\\.worktree$|gpg\\..*program$|include\\.|includeif\\.|filter\\.|merge\\..*\\.driver$|diff\\..*\\.(command|textconv)$)"], opts);
     if (check.code === 0 && check.stdout.trim()) throw new DevHubError("Repository has external configuration or filters; manual review required", "unsafe_git", 409);
     if (check.code !== 0 && check.code !== 1) throw new DevHubError("Cannot verify repository configuration", "unsafe_git", 409);
@@ -80,5 +84,14 @@ export async function gitRun(run: Executor, argv: string[], options: ExecOptions
     if (metadata.code !== 0 || paths.length !== 2 || realpathSync(paths[0]!) !== expectedDir || realpathSync(paths[1]!) !== expectedCommon) throw new DevHubError("Git metadata does not belong to this checkout", "unsafe_git", 409);
   }
   const safeArgs = verb === "status" ? [...argv.slice(0, offset + 1), "--ignore-submodules=all", ...argv.slice(offset + 1)] : ["diff", "show", "log"].includes(verb) ? [...argv.slice(0, offset + 1), "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", ...argv.slice(offset + 1)] : argv;
-  return run([...prefix, ...safeArgs], opts);
+  const commandOptions = [];
+  if (verb === "status") commandOptions.push("--no-optional-locks");
+  if (integrationCommands.has(verb)) commandOptions.push("--no-replace-objects", "--no-lazy-fetch");
+  if (verb === "merge-tree") {
+    const left = argv.at(-2);
+    if (!left || !gitObjectId.test(left)) throw new DevHubError("Git integration requires a pinned left commit", "invalid_ref", 400);
+    commandOptions.push(`--attr-source=${left}`, "-c", "core.attributesFile=/dev/null");
+  }
+  if (verb === "commit-tree") commandOptions.push("-c", "author.name=DevHub", "-c", "author.email=devhub@localhost", "-c", "committer.name=DevHub", "-c", "committer.email=devhub@localhost", "-c", "i18n.commitEncoding=UTF-8");
+  return run([...prefix, ...commandOptions, ...safeArgs], opts);
 }
