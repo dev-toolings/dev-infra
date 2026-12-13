@@ -338,3 +338,41 @@ test("operator resume completes worktree removal after a purge interrupted befor
     expect(git("rev-parse", "trial")).toBe(repo.sha);
   } finally { f.close(); }
 });
+
+test("idle eligibility uses the configured interval, polling leaves it unchanged and a busy feature is skipped", async () => {
+  let timer = "inactive";
+  const f = fixture(async (argv) => {
+    if (argv[0] !== "systemctl") throw new Error("Unexpected runtime access");
+    return { code: timer === "active" ? 0 : 3, stdout: timer, stderr: "" };
+  }, { provider: "git", profile: "code" });
+  try {
+    const eligibleAt = "2026-01-01T00:30:00.000Z";
+    expect((await f.environments.status(id)).idle).toEqual({ eligibleAt, scheduler: "inactive" });
+    timer = "active";
+    expect((await f.environments.status(id)).idle).toEqual({ eligibleAt, scheduler: "timer" });
+    expect((await f.environments.logs(id))[0]?.service).toBe("operation");
+    expect(f.environments.list()[0]?.activeAt).toBe(activeAt);
+    const server = new Environments({ catalog: f.catalog, stateDir: f.stateDir, infraDir: join(f.stateDir, "..", "infra"),
+      run: async () => { throw new Error("no timer lookup from the server"); }, serverReconciles: true });
+    expect(server.list()[0]?.idle).toEqual({ eligibleAt, scheduler: "server" });
+    expect((await server.reconcile(Date.parse(eligibleAt) - 1))[0]?.desired).toBe("running");
+    await featureLock(join(f.stateDir, "feature-locks"), id, async () => {
+      expect((await server.reconcile(Date.parse(eligibleAt)))[0]?.desired).toBe("running");
+    });
+    const [stopped] = await server.reconcile(Date.parse(eligibleAt));
+    expect(stopped?.observed).toBe("stopped");
+    expect(stopped?.idle?.eligibleAt).toBeUndefined();
+    mkdirSync(f.entry.worktreeRoot);
+    const restarted = await server.start(id);
+    expect(restarted.observed).toBe("ready");
+    expect(Date.parse(restarted.idle!.eligibleAt!) - Date.parse(restarted.activeAt)).toBe(30 * 60_000);
+    expect(restarted.activeAt).not.toBe(activeAt);
+  } finally { f.close(); }
+});
+
+test("unknown timer state never promises a stop and the default eligibility is 24 hours", async () => {
+  const f = fixture(async () => { throw new Error("systemd unavailable"); }, { provider: "git", profile: "code", idleMinutes: 1440 });
+  try {
+    expect((await f.environments.status(id)).idle).toEqual({ scheduler: "unknown", eligibleAt: "2026-01-02T00:00:00.000Z" });
+  } finally { f.close(); }
+});

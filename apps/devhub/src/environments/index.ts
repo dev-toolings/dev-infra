@@ -82,9 +82,11 @@ function composeSupported(version: string): boolean {
 function inspectError(error: unknown): { code: string; message: string } {
   return error instanceof DevHubError ? { code: error.code, message: redactText(error.message) } : { code: "feature_failed", message: "Feature operation failed. Check the operation step and host permissions." };
 }
-function publicly(entry: RecordEntry): Environment {
+type Scheduler = NonNullable<Environment["idle"]>["scheduler"];
+function publicly(entry: RecordEntry, scheduler: Scheduler): Environment {
   const { recipe, keyHash, requestHash, copied, worktreeRoot, checksPassed, stopRetry, pendingDestroy, buildRequested, ...environment } = entry;
-  return environment;
+  const eligible = Date.parse(entry.activeAt) + entry.idleMinutes * 60_000;
+  return { ...environment, idle: { scheduler, ...(entry.desired === "running" && Number.isFinite(eligible) ? { eligibleAt: new Date(eligible).toISOString() } : {}) } };
 }
 function stopAttention(entry: RecordEntry): Environment["observationError"] {
   if (entry.desired === "stopped" && entry.stopRetry?.attempts === stopAttemptLimit) {
@@ -102,7 +104,7 @@ export class Environments {
   private readonly locks: string;
   private readonly models: string;
 
-  constructor(private readonly options: { catalog: CatalogPort; run: Executor; stateDir: string; infraDir: string }) {
+  constructor(private readonly options: { catalog: CatalogPort; run: Executor; stateDir: string; infraDir: string; serverReconciles?: boolean }) {
     this.run = hostExecutor(options.run);
     this.docker = new FeatureDocker(this.run, options.infraDir);
     this.native = new MissionNative({ run: options.run, stateDir: options.stateDir });
@@ -203,7 +205,19 @@ export class Environments {
     return this.options.catalog.getRecord<RecordEntry>(registry, id) ?? fail("Feature environment was not found", "not_found", 404);
   }
   private entries(): RecordEntry[] { return this.options.catalog.listRecords<RecordEntry>(registry); }
-  list(): Environment[] { return this.entries().map(publicly); }
+  private present(entry: RecordEntry, scheduler: Scheduler = "unknown"): Environment {
+    return publicly(entry, this.options.serverReconciles ? "server" : scheduler);
+  }
+  private async scheduler(): Promise<Scheduler> {
+    if (this.options.serverReconciles) return "server";
+    try {
+      const probe = await this.run(["systemctl", "--user", "is-active", "devhub-feature-reconcile.timer"], { timeoutMs: 3000, maxOutputBytes: 1024 });
+      if (probe.code === 0 && probe.stdout.trim() === "active") return "timer";
+      if (probe.code !== 0 && ["inactive", "failed"].includes(probe.stdout.trim())) return "inactive";
+    } catch { /* Timer state is optional on hosts without systemd. */ }
+    return "unknown";
+  }
+  list(): Environment[] { return this.entries().map((entry) => this.present(entry)); }
   private save(entry: RecordEntry): void { this.options.catalog.putRecord(registry, entry.id, JSON.parse(JSON.stringify(entry))); }
 
   private step(entry: RecordEntry, step: string): void {
@@ -517,7 +531,7 @@ export class Environments {
         this.save(allocated);
         return allocated;
       }, 25);
-      return entry.id === id ? this.mutateLocked(entry, "create", () => this.launch(entry, input.build === true)) : publicly(entry);
+      return entry.id === id ? this.mutateLocked(entry, "create", () => this.launch(entry, input.build === true)) : this.present(entry);
     });
     return result.id === id ? result : this.status(result.id);
   }
@@ -766,6 +780,7 @@ export class Environments {
   async status(id: string): Promise<Environment> {
     const read = () => this.entry(id);
     read();
+    const scheduler = await this.scheduler();
     try {
       return await this.lock(id, async () => {
         const entry = read();
@@ -778,11 +793,11 @@ export class Environments {
           entry.preview = undefined;
         }
         this.save(entry);
-        return publicly(entry);
+        return this.present(entry, scheduler);
       });
     } catch (error) {
       if (!(error instanceof DevHubError) || error.code !== "operation_busy") throw error;
-      return publicly(read());
+      return this.present(read(), scheduler);
     }
   }
 
@@ -799,7 +814,7 @@ export class Environments {
     if (entry.desired === "destroyed") {
       if (action === "exec" || action === "test") fail("This environment was destroyed", "environment_destroyed");
       if (action === "start") fail("This environment was destroyed. Create a new environment for further development.", "environment_destroyed");
-      if (action === "stop") return publicly(entry);
+      if (action === "stop") return this.present(entry);
     }
     const started = now();
     entry.operation = { id: randomUUID(), action, state: "running", step: action, startedAt: started, updatedAt: started };
@@ -836,7 +851,7 @@ export class Environments {
     entry.activeAt = entry.operation.updatedAt = now();
     if (action === "test" || action === "exec") entry.lastCheck = { state: entry.operation.state, at: entry.activeAt, step: entry.operation.step, code: entry.operation.error?.code };
     this.save(entry);
-    return publicly(entry);
+    return this.present(entry);
   }
 
   private async restart(entry: RecordEntry, build: boolean, retryStep?: string): Promise<void> {
@@ -1081,11 +1096,11 @@ export class Environments {
             }
           }
           this.save(entry);
-          return publicly(entry);
+          return this.present(entry);
         }));
       } catch (error) {
         if (!(error instanceof DevHubError) || error.code !== "operation_busy") throw error;
-        results.push(publicly(this.entry(old.id)));
+        results.push(this.present(this.entry(old.id)));
       }
     }
     return results;
