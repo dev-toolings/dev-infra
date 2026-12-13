@@ -64,6 +64,8 @@ export interface CreateEnvironment {
   refs?: Record<string, string>;
   branches?: Record<string, string>;
   newBranch?: string;
+  /** Trusted operator explicitly allowed the recipe to start host processes. */
+  allowNative?: boolean;
   mission?: string;
   profile?: MissionProfile;
   /** Local operator only. A "*" entry matches the current checkout to the recipe. */
@@ -153,7 +155,7 @@ export interface EnvironmentsPort {
     services: string[]; routes: Recipe["routes"]; steps: Pick<Recipe["steps"][number], "id" | "phase" | "service">[];
   }>;
   create(input: CreateEnvironment): Promise<Environment>;
-  resume?(id: string, retryStep?: string): Promise<Environment>;
+  resume?(id: string, retryStep?: string, options?: { allowDestroy?: boolean }): Promise<Environment>;
   plan?(input: CreateEnvironment): Promise<EnvironmentPlan>;
   locate?(selector: { project?: string; mission?: string; here?: string }): Promise<Environment>;
   adopt?(project: string, options: { apply: boolean; corrections?: string }): Promise<AdoptionPreview>;
