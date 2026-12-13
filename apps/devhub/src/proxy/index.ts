@@ -4,6 +4,7 @@ import type { Executor, Project } from "@devhub/contracts";
 
 export const proxyHost = (label: string) => `${label.replace(/_/g, "-")}.localhost`;
 export type ProxySite = { host: string; upstream: string };
+type ProxyRoute = { path: string; upstream: string };
 
 /** A project answers on <id>.localhost; a feature writes its own site (environments/docker.ts syncDomain). */
 export function proxySites(projects: Project[]): ProxySite[] {
@@ -16,8 +17,24 @@ export function proxySites(projects: Project[]): ProxySite[] {
   });
 }
 
+function renderSite(host: string, lines: string[]): string {
+  return [`http://${host} {`, "\tbind 127.0.0.1 ::1", ...lines.map((line) => `\t${line}`), "}", ""].join("\n");
+}
+
 export function renderSites(sites: ProxySite[]): string {
-  return sites.map(({ host, upstream }) => `http://${host} {\n\tbind 127.0.0.1\n\treverse_proxy ${upstream}\n}\n`).join("\n");
+  return sites.map(({ host, upstream }) => renderSite(host, [`reverse_proxy ${upstream}`])).join("\n");
+}
+
+export function renderRoutedSite(host: string, routes: ProxyRoute[]): string {
+  if (routes.length === 1 && routes[0]!.path === "/") return renderSites([{ host, upstream: routes[0]!.upstream }]);
+  const paths = routes.filter(({ path }) => path !== "/").sort((a, b) => b.path.length - a.path.length || a.path.localeCompare(b.path));
+  const lines = paths.flatMap(({ path, upstream }, index) => {
+    const matcher = `@route${index}`;
+    const patterns = path.endsWith("/") ? `${path}*` : `${path} ${path}/*`;
+    return [`\t${matcher} path ${patterns}`, `\treverse_proxy ${matcher} ${upstream}`];
+  });
+  const fallback = routes.find(({ path }) => path === "/");
+  return renderSite(host, ["route {", ...lines, fallback ? `\treverse_proxy ${fallback.upstream}` : "\trespond 404", "}"]);
 }
 
 /** Writes the sites Caddy imports, then reloads it when the proxy profile runs. */
