@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DevHubError } from "@devhub/contracts";
 import type { Recipe } from "@devhub/contracts";
+import { validDataImage } from "./data-services";
 
 type Fields = Record<string, unknown>;
 export const recipeId = /^[a-z][a-z0-9-]{0,47}$/;
@@ -129,8 +130,8 @@ export function parseRecipe(raw: unknown): Recipe {
   const dataClients = optionalServices("dataClients"), hostAccess = optionalServices("hostAccess");
   const data = input.data === undefined ? undefined : fromRecord(input.data, "data", (key, value) => {
     if (!["postgres", "redis", "rabbitmq", "meilisearch", "mailpit"].includes(key)) recipeError("Unknown private data service");
-    const image = string(value, "data service image", /^[a-z0-9][a-z0-9._/-]*:v?[0-9][a-zA-Z0-9_.-]*(?:@sha256:[a-f0-9]{64})?$/);
-    return image;
+    if (!validDataImage(value)) recipeError("Pin the data service image to a version");
+    return value;
   });
   const origins = input.origins === undefined ? undefined : fromRecord(input.origins, "origins", (target, variables) => {
     service(target);

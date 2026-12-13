@@ -3,7 +3,11 @@ import { homedir, hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DevHubError, type CatalogPort, type Executor, type ExecResult } from "@devhub/contracts";
-import { gitRun } from "../git";
+import { gitRun, gitObjectId } from "../git";
+import { checkoutRoot, inspectCheckout } from "./checkout";
+import { combineRevisions } from "./integration";
+import { codeRecipe, missionId, selectProfile } from "./profiles";
+import { privateDataSecrets, removePrivateData } from "./data-services";
 import { redactLogLine, redactOutput as redactCommandOutput, redactText } from "../operations/logger";
 import { emptyResources, FeatureDocker, hostExecutor } from "./docker";
 import { featureLock } from "./lock";
@@ -11,18 +15,17 @@ import { inside, listRecipes, readRecipe, readRecipeFile, recipeError, recipeId 
 import { renderCompose, verifyComposePaths } from "./compose";
 import { prepareProject, projectRecipe, purgeProjectDatabase } from "./project";
 import { installFeatureTimer } from "./timer";
-import type { CreateEnvironment, DestroyOptions, Environment, EnvironmentOperation, EnvironmentRepo, Observed, Recipe } from "@devhub/contracts";
+import type { CreateEnvironment, DestroyOptions, Environment, EnvironmentOperation, EnvironmentPlan, EnvironmentRepo, Observed, Recipe } from "@devhub/contracts";
 
 const registry = "feature_environments";
 const featureId = /^ef-[a-f0-9]{32}$/;
-const gitId = /^[a-f0-9]{40,64}$/;
 const secretKey = /(?:PASSWORD|PASSWD|TOKEN|SECRET|API_?KEY|PRIVATE_?KEY|CREDENTIAL)/i;
 const envFileSecretKey = /(?:PASS|SECRET|TOKEN|KEY|CREDENTIAL)/i;
 const stopAttemptLimit = 3;
 const stopRetryDelayMs = 120_000;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 const now = () => new Date().toISOString();
-const ordered = (data?: Record<string, string>) => Object.fromEntries(Object.entries(data ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+const ordered = <T>(data?: Record<string, T>) => Object.fromEntries(Object.entries(data ?? {}).sort(([a], [b]) => a.localeCompare(b)));
 type RecordEntry = Environment & {
   recipe: Recipe; keyHash?: string; requestHash: string; copied: string[]; worktreeRoot: string; checksPassed: boolean;
   stopRetry?: { attempts: number; retryAt: number };
@@ -158,21 +161,22 @@ export class Environments {
       steps: recipe.steps.map(({ id, phase, service }) => ({ id, phase, service })) };
   }
   /** A recipe file wins; otherwise a project DevHub runs in Docker gets a recipe derived from it. */
-  private recipe(name: string): Recipe {
+  private recipe(name: string, codeOnly = false): Recipe {
     // A project ID can take forms a recipe ID cannot (my_app): only a valid recipe ID is looked up as a file.
     try { if (recipeId.test(name)) return readRecipe(this.recipeDirectory, name); } catch (error) {
       if (!(error instanceof DevHubError && error.code === "recipe_not_found")) throw error;
     }
     const project = this.options.catalog.listProjects().find((item) => item.id === name);
     if (!project) fail(`No recipe or DevHub project named ${name}`, "recipe_not_found", 404);
-    return projectRecipe(project!, this.options.stateDir);
+    return codeOnly ? codeRecipe({ app: { path: project.root, ref: "HEAD" } }) : projectRecipe(project, this.options.stateDir);
   }
 
-  private worktreeRoot(): string {
+  private worktreeRoot(create = true): string {
     const root = process.env.DEVHUB_WORKTREE_ROOT ?? join(homedir(), ".local", "share", "devhub-feature-worktrees");
     if ([this.options.stateDir, this.options.infraDir, homedir()].some((path) => inside(root, path)) ||
         [this.options.stateDir, this.options.infraDir].some((path) => inside(path, root))) fail("Feature worktree root overlaps protected DevHub directories", "unsafe_path");
-    const real = directory(root, true);
+    if (!create && !existsSync(root)) return root;
+    const real = directory(root, create);
     const stat = lstatSync(real);
     if (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) fail("The feature worktree root must be owned by this user with mode 0700", "unsafe_path");
     return real;
@@ -212,7 +216,7 @@ export class Environments {
       ...Object.values(entry.recipe.compose.secretFiles),
       ...Object.values(model?.secrets ?? {}).map(({ file }) => file.replaceAll("$$", "$")),
     ]);
-    const secrets: string[] = [];
+    const secrets = privateDataSecrets(this.model(entry));
     for (const file of files) {
       const secret = readOutputFile(file);
       secrets.push(secret.trim() || secret);
@@ -267,7 +271,7 @@ export class Environments {
 
   private hasCapacity(id?: string): void {
     const limit = setting("DEVHUB_FEATURE_MAX_ACTIVE", 5, 100);
-    const reserved = this.entries().filter((entry) => entry.id !== id && ((entry.desired === "running" && ["creating", "starting", "ready"].includes(entry.observed)) ||
+    const reserved = this.entries().filter((entry) => entry.id !== id && entry.profile !== "code" && ((entry.desired === "running" && ["creating", "starting", "ready"].includes(entry.observed)) ||
       entry.observed === "stopping" || entry.observed === "destroying" ||
       entry.resources.containers.some((container) => container.state === "running" || container.state === "restarting")));
     if (reserved.length >= limit) fail(`The active feature limit (${limit}) has been reached. Stop a feature before starting another.`, "capacity_active", 503);
@@ -316,39 +320,163 @@ export class Environments {
     if (await this.gitRequired(source, ["rev-parse", "--show-toplevel"], "Cannot identify source Git checkout") !== source) fail(`Repository ${name} must point to the checkout root`, "invalid_ref");
     if (typeof ref !== "string" || !ref || ref.length > 4096 || /[\0\r\n]/.test(ref)) fail("Invalid Git reference", "invalid_ref", 400);
     const sha = await this.gitRequired(source, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], `Cannot resolve requested commit for repository ${name}. Check the ref, and commit at least once in a new repository.`);
-    if (!gitId.test(sha)) fail("Git did not return a commit ID", "git_failed");
+    if (!gitObjectId.test(sha)) fail("Git did not return a commit ID", "git_failed");
     return sha;
   }
-  private async resolveRepos(id: string, recipe: Recipe, root: string, input: CreateEnvironment): Promise<EnvironmentRepo[]> {
-    const repos: EnvironmentRepo[] = [];
-    for (const key of [...Object.keys(input.refs ?? {}).filter((key) => key !== "*"), ...Object.keys(input.branches ?? {})]) {
-      if (!Object.hasOwn(recipe.repositories, key)) fail("A ref or branch override names an unknown repository", "invalid_ref", 400);
+  private async checkout(path: string): Promise<string> {
+    const allowed = this.options.catalog.assertAllowedPath(resolve(path));
+    return this.options.catalog.assertAllowedPath(await checkoutRoot(this.run, allowed));
+  }
+  private async repositoryIdentity(source: string): Promise<string> {
+    return realpathSync(await this.gitRequired(source, ["rev-parse", "--path-format=absolute", "--git-common-dir"], "Cannot identify shared Git directory"));
+  }
+  /** Infer a unique project, or a local Git-only project for an unregistered checkout. */
+  async identify(here: string): Promise<string> {
+    const root = await this.checkout(here);
+    const common = await this.repositoryIdentity(root);
+    const candidates = new Map(this.options.catalog.listProjects().map((project) => [project.id, [project.root]]));
+    for (const { id } of this.recipes()) {
+      try { candidates.set(id, Object.values(readRecipe(this.recipeDirectory, id).repositories).map((item) => item.path)); }
+      catch { /* An incomplete recipe cannot match automatically. */ }
+    }
+    const matches: string[] = [];
+    for (const [id, paths] of candidates) {
+      for (const path of paths) {
+        try {
+          if (common !== await this.repositoryIdentity(this.options.catalog.assertAllowedPath(path))) continue;
+          matches.push(id);
+          break;
+        } catch { /* A missing or unapproved source cannot match automatically. */ }
+      }
+    }
+    if (matches.length > 1) fail("Several recipes match this checkout. Select one with --project.", "ambiguous_project");
+    return matches[0] ?? "checkout-" + sha256(common).slice(0, 16);
+  }
+
+  private async resolveRepos(id: string, recipe: Recipe, root: string, input: CreateEnvironment, preview = false): Promise<EnvironmentRepo[]> {
+    const repos: EnvironmentRepo[] = [], worktrees = { ...input.worktrees };
+    const names = Object.keys(recipe.repositories);
+    if (worktrees["*"]) {
+      const current = worktrees["*"];
+      const common = await this.repositoryIdentity(current);
+      const match = [];
+      for (const [name, repo] of Object.entries(recipe.repositories)) {
+        if (common === await this.repositoryIdentity(this.options.catalog.assertAllowedPath(repo.path))) match.push(name);
+      }
+      if (match.length !== 1 || worktrees[match[0]!]) fail("The current checkout must match exactly one unmapped repository", "checkout_mismatch");
+      worktrees[match[0]!] = current;
+      delete worktrees["*"];
+    }
+    for (const key of [...Object.keys(input.refs ?? {}).filter((key) => key !== "*"), ...Object.keys(input.branches ?? {}),
+      ...Object.keys(worktrees), ...Object.keys(input.integrate ?? {})]) {
+      if (!names.includes(key)) fail("A checkout or revision names an unknown repository", "invalid_ref", 400);
+    }
+    if (input.newBranch && (Object.keys(input.branches ?? {}).length || Object.keys(worktrees).length)) {
+      fail("Choose either a new branch or existing checkouts", "invalid_ref", 400);
+    }
+    if (Object.keys(worktrees).length && (recipe.generated || recipe.localFiles.some((item) => worktrees[item.repository]))) {
+      fail("Attaching a checkout requires a recipe without local file preparation for that checkout", "external_write");
     }
     for (const [name, specification] of Object.entries(recipe.repositories)) {
       const source = this.options.catalog.assertAllowedPath(specification.path);
       if (inside(root, source) || inside(source, root)) fail("A source repository overlaps the dedicated feature worktree root", "unsafe_path");
-      const attached = input.branches?.[name];
-      if (attached && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(attached)) fail("Invalid existing branch name", "invalid_ref", 400);
-      const branch = attached || "devhub/" + id + "/" + name;
+      const attached = input.branches?.[name], path = worktrees[name], additions = input.integrate?.[name];
+      if (path) {
+        if (attached || additions || input.refs?.[name] || input.refs?.["*"]) fail("An existing checkout already selects its revision", "invalid_ref", 400);
+        if (inside(root, path) || inside(path, root) || repos.some((repo) => repo.path === path)) fail("A checkout overlaps a reserved worktree", "unsafe_path");
+        const info = await inspectCheckout(this.run, source, path);
+        if (this.entries().some((entry) => (entry.observed !== "destroyed" || entry.pendingDestroy) &&
+          entry.repos.some((repo) => !repo.removed && repo.path === path))) fail(`Checkout ${name} belongs to another mission`, "checkout_busy");
+        repos.push({ name, source, ...info, ref: "HEAD", head: info.sha, attach: true, external: true, prepared: true });
+        continue;
+      }
+      if (attached && additions) fail("Integration requires a fresh branch", "invalid_ref", 400);
+      const branch = input.newBranch ?? attached ?? "devhub/" + id + "/" + name;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(branch) || (await this.git(source, ["check-ref-format", "--branch", branch])).code !== 0) fail("Invalid Git branch name", "invalid_ref", 400);
+      if (input.newBranch) {
+        const exists = await this.git(source, ["rev-parse", "--verify", "--quiet", "refs/heads/" + branch]);
+        if (exists.code === 0 || this.entries().some((entry) => entry.observed !== "destroyed" && entry.repos.some((repo) => repo.source === source && repo.branch === branch))) {
+          fail(`Branch ${branch} already exists in ${name}`, "branch_exists");
+        }
+        if (exists.code !== 1) fail("Could not verify branch availability", "git_failed");
+      }
       const ref = input.refs?.[name] ?? (attached ? "refs/heads/" + attached : input.refs?.["*"] ?? specification.ref);
-      const sha = await this.resolveCheckout(name, source, ref);
-      if (attached && sha !== await this.gitRequired(source, ["rev-parse", "--verify", "--end-of-options", "refs/heads/" + attached + "^{commit}"], `Existing branch for ${name} was not found`)) fail("The existing branch and the requested reference resolve to different commits", "branch_conflict");
-      repos.push({ name, source, path: join(root, id, name), ref, sha, branch, attach: !!attached, prepared: false });
+      const base = await this.resolveCheckout(name, source, ref);
+      if (attached && base !== await this.gitRequired(source, ["rev-parse", "--verify", "--end-of-options", "refs/heads/" + attached + "^{commit}"], `Existing branch for ${name} was not found`)) fail("The existing branch and the requested reference resolve to different commits", "branch_conflict");
+      const inputs = [{ ref, sha: base }];
+      for (const addition of additions ?? []) inputs.push({ ref: addition, sha: await this.resolveCheckout(name, source, addition) });
+      const sha = additions?.length ? await combineRevisions(this.run, source, base, inputs.slice(1).map((item) => item.sha), preview) : base;
+      repos.push({ name, source, path: join(root, id, name), ref, sha, branch, attach: !!attached, prepared: false, ...(additions?.length ? { inputs } : {}) });
     }
     return repos;
   }
 
-  async create(input: CreateEnvironment): Promise<Environment> {
+  private async request(input: CreateEnvironment): Promise<CreateEnvironment> {
     if (!/^[a-z0-9][a-z0-9_-]{0,55}$/.test(input.project) || typeof input.feature !== "string" ||
         !input.feature.trim() || input.feature.length > 120 || /[\x00-\x1f]/.test(input.feature)) fail("Give a valid recipe or project ID and a feature name up to 120 characters", "invalid_feature", 400);
     if (input.idempotencyKey !== undefined && !/^[\x21-\x7e]{1,160}$/.test(input.idempotencyKey)) fail("Invalid idempotency key", "invalid_idempotency_key", 400);
+    if (input.mission !== undefined && !missionId.test(input.mission)) fail("Invalid mission identifier", "invalid_mission", 400);
+    if (input.profile !== undefined && !["code", "tests", "application"].includes(input.profile)) fail("Invalid mission profile", "invalid_profile", 400);
+    if (input.newBranch !== undefined && !input.newBranch) fail("A new branch needs a name", "invalid_ref", 400);
+    for (const refs of Object.values(input.integrate ?? {})) {
+      if (!Array.isArray(refs) || !refs.length || refs.length > 16) fail("Use one to sixteen integration revisions per repository", "invalid_ref", 400);
+    }
+    const normalized = { ...input, feature: input.feature.trim() };
+    if (input.worktrees) {
+      if (!input.mission || !Object.keys(input.worktrees).length) fail("Specify a mission to attach an existing checkout", "invalid_mission", 400);
+      const pairs = [];
+      for (const [key, path] of Object.entries(input.worktrees)) pairs.push([key, await this.checkout(path)]);
+      normalized.worktrees = Object.fromEntries(pairs);
+    }
+    return normalized;
+  }
+
+  private async selection(input: CreateEnvironment): Promise<Recipe> {
+    const current = input.worktrees?.["*"];
+    if (input.profile === "code" && current && input.project === "checkout-" + sha256(await this.repositoryIdentity(current)).slice(0, 16)) {
+      return selectProfile(codeRecipe({ app: { path: current, ref: "HEAD" } }), input);
+    }
+    return selectProfile(this.recipe(input.project, input.profile === "code"), input);
+  }
+
+  async plan(request: CreateEnvironment): Promise<EnvironmentPlan> {
+    const input = await this.request(request);
+    const recipe = await this.selection(input);
+    if (input.profile !== "code") this.hasCapacity();
+    const repos = await this.resolveRepos("preview", recipe, this.worktreeRoot(false), input, true);
+    return { project: input.project, feature: input.feature, mission: input.mission, profile: input.profile ?? "application",
+      repos: repos.map(({ name, source, ref, sha, branch, external, dirty, inputs }) => ({ name, source, ref, sha, branch, external, dirty, inputs })),
+      isolation: recipe.isolation, services: recipe.compose.services, data: Object.keys(recipe.data ?? {}), routes: recipe.routes, resources: recipe.resources };
+  }
+
+  async locate(selector: { project?: string; mission?: string; here?: string }): Promise<Environment> {
+    if (!selector.here && !selector.mission) fail("Select a mission or use --here", "invalid_mission", 400);
+    const root = selector.here ? await checkoutRoot(this.run, selector.here) : undefined;
+    const matches = this.entries().filter((entry) => entry.observed !== "destroyed" &&
+      (!selector.project || entry.project === selector.project) && (!selector.mission || entry.mission === selector.mission) &&
+      (!root || entry.repos.some((repo) => repo.path === root && !repo.removed)));
+    if (!matches.length) fail("No active mission matches this checkout or identifier", "mission_not_found", 404);
+    if (matches.length !== 1) fail("More than one mission matches. Specify the project or environment ID.", "ambiguous_mission");
+    return this.status(matches[0]!.id);
+  }
+
+  async create(request: CreateEnvironment): Promise<Environment> {
+    const input = await this.request(request);
     const feature = input.feature.trim();
-    const requestHash = sha256(JSON.stringify({ project: input.project, feature, refs: ordered(input.refs), branches: ordered(input.branches), build: input.build === true }));
+    const requestHash = sha256(JSON.stringify({ project: input.project, feature, refs: ordered(input.refs), branches: ordered(input.branches), build: input.build === true,
+      mission: input.mission, profile: input.profile, newBranch: input.newBranch, allowNative: input.allowNative || undefined,
+      worktrees: input.worktrees && ordered(input.worktrees), integrate: input.integrate && ordered(input.integrate) }));
     const keyHash = input.idempotencyKey ? sha256(input.idempotencyKey) : undefined;
     const findPrevious = () => {
-      const previous = keyHash && this.entries().find((entry) => entry.keyHash === keyHash);
-      if (previous && requestHash !== previous.requestHash) fail("The idempotency key was used with different create parameters", "idempotency_conflict");
-      return previous || undefined;
+      const entries = this.entries();
+      const previous = keyHash && entries.find((entry) => entry.keyHash === keyHash);
+      if (previous && (previous.mission !== input.mission || previous.project !== input.project || requestHash !== previous.requestHash)) {
+        fail("The idempotency key was used with different create parameters", "idempotency_conflict");
+      }
+      if (previous || !input.mission) return previous || undefined;
+      const owned = entries.find((entry) => entry.project === input.project && entry.mission === input.mission && entry.observed !== "destroyed");
+      if (owned && owned.requestHash !== requestHash) fail("This mission already has a different environment. Use its handoff or choose a separate mission.", "mission_conflict");
+      return owned;
     };
     const previous = findPrevious();
     if (previous) return this.status(previous.id);
@@ -359,17 +487,19 @@ export class Environments {
       const entry = await this.lock("allocation", async () => {
         const existing = findPrevious();
         if (existing) return existing;
-        this.hasCapacity();
-        const recipe = this.recipe(input.project);
+        const recipe = await this.selection(input);
+        if (input.profile !== "code") this.hasCapacity();
         const root = this.worktreeRoot();
-        await this.assertDisk(root);
+        const repos = await this.resolveRepos(id, recipe, root, input);
+        if (input.profile !== "code") await this.assertDisk(root);
         const started = now();
         const allocated: RecordEntry = {
           id, composeProject: "devhub-" + id, project: input.project, feature,
           slug: feature.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 27).replace(/-$/, "") || "feature",
-          provider: "docker-compose", host: hostname(), createdAt: started, activeAt: started, idleMinutes: recipe.idleMinutes,
+          mission: input.mission, profile: input.profile ?? "application",
+          provider: input.profile === "code" ? "git" : "docker-compose", host: hostname(), createdAt: started, activeAt: started, idleMinutes: recipe.idleMinutes,
           desired: "running", observed: "creating", recipe, keyHash, requestHash, worktreeRoot: root, buildRequested: input.build === true,
-          repos: await this.resolveRepos(id, recipe, root, input), copied: [], resources: emptyResources(), bootstrap: {}, checksPassed: false,
+          repos, copied: [], resources: emptyResources(), bootstrap: {}, checksPassed: false,
         };
         this.save(allocated);
         return allocated;
@@ -396,22 +526,33 @@ export class Environments {
   }
 
   private async repoLockKey(repo: EnvironmentRepo): Promise<string> {
-    const common = await this.gitRequired(repo.source, ["rev-parse", "--path-format=absolute", "--git-common-dir"], "Cannot identify shared Git directory");
-    return "repo-" + sha256(realpathSync(common));
+    return "repo-" + sha256(await this.repositoryIdentity(repo.source));
   }
+  private async refreshRepo(repo: EnvironmentRepo): Promise<void> {
+    const source = this.options.catalog.assertAllowedPath(repo.source);
+    if (repo.external) this.options.catalog.assertAllowedPath(repo.path);
+    const current = await inspectCheckout(this.run, source, repo.path);
+    if (current.path !== repo.path || current.branch !== repo.branch || (current.branch === "HEAD" && current.sha !== repo.sha)) {
+      fail(`The registered checkout for ${repo.name} moved to another branch or revision`, "ownership_conflict");
+    }
+    repo.head = current.sha;
+    repo.dirty = current.dirty;
+  }
+
   private async prepare(entry: RecordEntry): Promise<void> {
     const root = directory(entry.worktreeRoot);
     if (lstatSync(root).uid !== process.getuid?.()) fail("Feature worktree root ownership changed", "unsafe_path");
-    directory(join(root, entry.id), true);
+    if (entry.repos.some((repo) => !repo.external)) directory(join(root, entry.id), true);
     for (const repo of entry.repos) {
       if (repo.removed) fail("The worktree was explicitly removed. Create a fresh environment to work on this feature again.", "worktrees_removed");
       this.step(entry, "git:" + repo.name);
       await this.lock(await this.repoLockKey(repo), async () => {
+        if (repo.external) return this.refreshRepo(repo);
         const present = await this.worktree(entry, repo);
         if (!present) {
           if (repo.prepared && !repo.attach) {
             const branchSha = await this.gitRequired(repo.source, ["rev-parse", "--verify", "refs/heads/" + repo.branch], "The feature branch is missing");
-            if (!gitId.test(branchSha)) fail("Cannot verify the retained feature branch", "git_failed");
+            if (!gitObjectId.test(branchSha)) fail("Cannot verify the retained feature branch", "git_failed");
           }
           if (!repo.prepared && repo.attach) {
             const branchSha = await this.gitRequired(repo.source, ["rev-parse", "--verify", "refs/heads/" + repo.branch], "The attached feature branch is missing");
@@ -426,6 +567,7 @@ export class Environments {
         }
         if (!repo.prepared && await this.gitRequired(repo.path, ["rev-parse", "HEAD"], "Cannot verify the worktree commit") !== repo.sha) fail("The prepared worktree does not match the recorded starting commit", "branch_conflict");
         repo.prepared = true;
+        if (entry.mission) await this.refreshRepo(repo);
         this.save(entry);
       }, 20);
     }
@@ -482,6 +624,12 @@ export class Environments {
   }
 
   private async launch(entry: RecordEntry, build: boolean, retryStep?: string): Promise<void> {
+    if (entry.profile === "code") {
+      await this.prepare(entry);
+      entry.checksPassed = true;
+      entry.observed = "ready";
+      return;
+    }
     await this.assertDisk(entry.worktreeRoot);
     await this.buildSlot(async () => {
       await this.prepare(entry);
@@ -533,6 +681,9 @@ export class Environments {
       this.step(entry, "check:" + step.id);
       await this.runStep(entry, step);
     }
+    if (entry.profile === "tests") {
+      await this.runTests(entry);
+    }
     this.step(entry, "preview-route");
     await this.syncDomain(entry, entry.preview);
     entry.checksPassed = true;
@@ -551,6 +702,14 @@ export class Environments {
     if (preview) preview.domainUrl = url;
   }
   private async observe(entry: RecordEntry): Promise<Environment["observationError"]> {
+    if (entry.desired === "running" && entry.mission) {
+      for (const repo of entry.repos) if (repo.prepared && !repo.removed) await this.refreshRepo(repo);
+    }
+    if (entry.profile === "code") {
+      entry.observed = entry.pendingDestroy || entry.operation?.state === "interrupted" ? "error"
+        : entry.desired === "running" ? (entry.checksPassed ? "ready" : "error") : entry.desired;
+      return;
+    }
     entry.resources = await this.docker.inspect(entry);
     const active = entry.resources.containers.some(({ state }) => state === "running" || state === "restarting");
     if (entry.desired !== "running") {
@@ -628,7 +787,7 @@ export class Environments {
     delete entry.observationError;
     if (action === "start") {
       await this.lock("allocation", () => {
-        this.hasCapacity(entry.id);
+        if (entry.profile !== "code") this.hasCapacity(entry.id);
         entry.desired = "running";
         entry.observed = "starting";
         entry.checksPassed = false;
@@ -652,7 +811,7 @@ export class Environments {
       entry.operation.error = { ...detail, message: this.redact(entry, detail.message) };
       this.recordLog(entry, `${detail.code}: ${detail.message}`);
       if (["create", "start", "stop"].includes(action) || (action === "destroy" && entry.desired === "destroyed")) entry.observed = "error";
-      try { entry.resources = await this.docker.inspect(entry); } catch { /* keep the last verified inventory */ }
+      try { if (entry.profile !== "code") entry.resources = await this.docker.inspect(entry); } catch { /* keep the last verified inventory */ }
     }
     entry.activeAt = entry.operation.updatedAt = now();
     if (action === "test" || action === "exec") entry.lastCheck = { state: entry.operation.state, at: entry.activeAt, step: entry.operation.step, code: entry.operation.error?.code };
@@ -690,6 +849,10 @@ export class Environments {
     return this.mutate(id, "stop", async (entry) => this.stopEntry(entry));
   }
   private async stopEntry(entry: RecordEntry): Promise<void> {
+    if (entry.profile === "code") {
+      if (entry.desired === "stopped") entry.observed = "stopped";
+      return;
+    }
     let proxyError: unknown;
     this.step(entry, "remove-preview-route");
     try { await this.syncDomain(entry); } catch (error) { proxyError = error; }
@@ -706,21 +869,23 @@ export class Environments {
   }
 
   private async retire(entry: RecordEntry, flags: DestroyOptions): Promise<void> {
-    // Persist the exact request before the first effect. Only an explicit operator resume can replay it.
-    entry.pendingDestroy = { purgeData: flags.purgeData === true, removeWorktrees: flags.removeWorktrees === true, force: flags.force === true };
-    this.save(entry);
     if (flags.removeWorktrees) {
       this.step(entry, "verify-worktrees");
       for (const repo of entry.repos.filter(({ removed }) => !removed)) await this.checkRemoval(entry, repo, flags.force);
     }
+    // Only the operator can replay the request, and only after the worktrees passed the preflight.
+    entry.pendingDestroy = { purgeData: flags.purgeData === true, removeWorktrees: flags.removeWorktrees === true, force: flags.force === true };
     entry.desired = "destroyed";
     entry.observed = "destroying";
     delete entry.stopRetry;
     await this.stopEntry(entry);
-    this.step(entry, "docker-remove");
-    await this.docker.remove(entry.resources, flags.purgeData === true);
-    entry.resources = await this.docker.inspect(entry);
-    this.save(entry);
+    if (entry.profile !== "code") {
+      this.step(entry, "docker-remove");
+      await this.docker.remove(entry.resources, flags.purgeData === true);
+      entry.resources = await this.docker.inspect(entry);
+      this.save(entry);
+      removePrivateData(this.model(entry));
+    }
     if (flags.purgeData && entry.recipe.generated && entry.database) {
       this.step(entry, "drop-database");
       await purgeProjectDatabase({ ...this.options, run: this.run }, entry, join(this.model(entry), "source"));
@@ -753,6 +918,7 @@ export class Environments {
   }
 
   private async checkRemoval(entry: RecordEntry, repo: EnvironmentRepo, force = false): Promise<boolean> {
+    if (repo.external) fail("This checkout belongs to the caller. Retire without --remove-worktrees.", "external_worktree");
     if (!await this.worktree(entry, repo)) return false;
     if (force) return true;
     const status = await this.gitRequired(repo.path, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored"], "Cannot verify worktree changes");
@@ -785,7 +951,8 @@ export class Environments {
     if (!Number.isInteger(tail) || tail < 1 || tail > 1000) fail("Log tail must be between 1 and 1000", "invalid_option", 400);
     const path = join(this.model(entry), "operations.log");
     const operations = [{ service: "operation", stdout: existsSync(path) ? readFileSync(path, "utf8").split("\n").slice(-tail - 1).join("\n") : "", stderr: "" }];
-    if (service === "operation") return operations;
+    if (service === "operation" || (entry.profile === "code" && !service)) return operations;
+    if (entry.profile === "code") fail("Code missions have no service logs", "service_unavailable", 404);
     const resources = await this.docker.inspect(entry);
     const containers = resources.containers.filter((item) => !service || item.service === service);
     if (service && !containers.length) fail("No container for this feature service", "service_unavailable", 404);
@@ -803,6 +970,8 @@ export class Environments {
         !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 600_000) fail("Invalid command or timeout", "invalid_command", 400);
     let result: ExecResult | undefined;
     const final = await this.mutate(id, "exec", async (entry) => {
+      if (entry.profile === "code") fail("Code missions have no containers", "service_unavailable");
+      for (const repo of entry.repos) if (repo.external) await this.refreshRepo(repo);
       const container = await this.container(entry, service);
       const raw = await this.docker.exec(container.id, argv, timeout);
       result = await this.redactContainerOutput(entry, container, raw);
@@ -814,12 +983,20 @@ export class Environments {
   }
   test(id: string): Promise<Environment> {
     if (!this.entry(id).recipe.steps.some(({ phase }) => phase === "test")) fail("The recipe has no test command", "unsupported", 400);
-    return this.mutate(id, "test", async (entry) => {
-      for (const step of entry.recipe.steps.filter(({ phase }) => phase === "test")) {
-        this.step(entry, "test:" + step.id);
+    return this.mutate(id, "test", (entry) => this.runTests(entry));
+  }
+  private async runTests(entry: RecordEntry): Promise<void> {
+    for (const repo of entry.repos) if (repo.external) await this.refreshRepo(repo);
+    for (const step of entry.recipe.steps.filter(({ phase }) => phase === "test")) {
+      this.step(entry, "test:" + step.id);
+      try {
         await this.runStep(entry, step);
+        entry.lastCheck = { state: "succeeded", step: step.id, at: now() };
+      } catch (error) {
+        entry.lastCheck = { state: "failed", step: step.id, at: now(), code: inspectError(error).code };
+        throw error;
       }
-    });
+    }
   }
   async preview(id: string) {
     const entry = await this.status(id);
