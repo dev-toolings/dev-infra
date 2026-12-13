@@ -265,11 +265,16 @@ Commands:
   presets                             List supported project presets
   versions                            Check pinned versions for end of life and CVEs (needs Go)
   env bind ID TEMPLATE --repo NAME=PATH... [--apply]  Map a recipe to local checkouts
-  env create|list|status|start|stop|destroy  Isolated Compose environments per feature
+  env plan|attach --here --mission ID Keep an existing checkout, with a Git-only default
+  env handoff ID|--here               Show repositories, checks and service URLs
+  env create|integrate PROJECT        Use --feature, --mission, --profile and pinned refs
+  env adopt PROJECT [--apply]         Review a registered project's runtime recipe
+  env list|status|start|resume|stop|destroy  Inspect, recover or retire an environment
+  env machine --help                  Operator-managed disposable VM with pvecli
   env --help                          Idempotency, preview, logs, exec, test, reconcile and JSON
   exec <project> -- <command>         Run a command in the app container of a Docker project
   proxy sync                          Give every project a http://<project>.localhost name (profile proxy)
-  mcp                                 MCP server on stdio for coding agents
+  mcp --project P --mission ID        Serve one mission over stdio (--operator for administration)
   serve | pair                        Start the panel API (--dev adds Vite) or create a pairing code
   infra <legacy-command>              Run an existing infrastructure command
   version                             Show the installed DevHub version
@@ -295,11 +300,11 @@ main() {
   shift || true
 
   case "$cmd" in
-    env)
-      command -v bun >/dev/null 2>&1 || { echo "Bun is required for 'env'." >&2; exit 1; }
+    env|mcp)
+      command -v bun >/dev/null 2>&1 || { echo "Bun is required for '$cmd'." >&2; exit 1; }
       exec bun --no-env-file "$DEVHUB_CHECKOUT_DIR/apps/devhub/src/main.ts" "$cmd" "$@"
       ;;
-    root|project|import|new|maintenance|security|setup|serve|pair|presets|versions|exec|proxy|mcp)
+    root|project|import|new|maintenance|security|setup|serve|pair|presets|versions|exec|proxy)
       command -v bun >/dev/null 2>&1 || { echo "Bun is required for '$cmd'. Install it for your user with: curl -fsSL https://bun.sh/install | bash" >&2; exit 1; }
       exec bun "$DEVHUB_CHECKOUT_DIR/apps/devhub/src/main.ts" "$cmd" "$@"
       ;;

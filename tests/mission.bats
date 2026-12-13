@@ -63,3 +63,26 @@ teardown() {
   [ "$(cat value)" = local ]
   [ "$(git branch --show-current)" = main ]
 }
+
+@test "a reviewed recipe previews the application and test subset from a committed checkout" {
+  source_dir="$BATS_TEST_TMPDIR/project"
+  examples="$BATS_TEST_DIRNAME/../data/examples"
+  cp "$examples/agent-mission/compose.yml" "$examples/agent-mission/fixture.ts" "$source_dir/"
+  git -C "$source_dir" add compose.yml fixture.ts
+  git -C "$source_dir" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm runtime
+  run "$DEVHUB_HOME_BIN" env bind demo "$examples/agent-mission.v1.json" --repo app="$source_dir" --json
+  [ "$status" -eq 0 ]
+  jq -e '.data.applied == false' <<< "$output"
+  run "$DEVHUB_HOME_BIN" env bind demo "$examples/agent-mission.v1.json" --repo app="$source_dir" --apply --json
+  [ "$status" -eq 0 ]
+  run "$DEVHUB_HOME_BIN" env plan demo --mission review --profile application --json
+  [ "$status" -eq 0 ]
+  jq -e '.data | (.routes | length) == 3 and (.data | length) == 5 and .resources.budget.cpus == 12' <<< "$output"
+  run "$DEVHUB_HOME_BIN" env plan demo --mission review --profile tests --json
+  [ "$status" -eq 0 ]
+  jq -e '.data | .routes == [] and .services == ["runner"] and .isolation == "hardened"' <<< "$output"
+  run "$DEVHUB_HOME_BIN" env list --json
+  [ "$status" -eq 0 ]
+  jq -e '.data == []' <<< "$output"
+  [ ! -e "$DEVHUB_WORKTREE_ROOT" ]
+}

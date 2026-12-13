@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, feat/devhub]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -42,6 +42,7 @@ jobs:
 
       - name: Compose config
         run: |
+          bun --no-env-file tools/check-mission-compose.ts
           for profiles in core async core,async proxy; do
             COMPOSE_PROFILES="$profiles" docker compose --env-file .env.example -f compose.yml config > /dev/null
           done

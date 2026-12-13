@@ -167,8 +167,8 @@ services:
       - dev-shared-net
 
   caddy:
-    # Gives every DevHub project a name: http://shop.localhost, http://fix-auth.shop.localhost.
-    # The host network reaches the apps on 127.0.0.1; the Caddyfile binds to loopback only.
+    # Also serves per-mission names such as http://api-login-1a2b3c4d.localhost.
+    # Project and mission aliases bind to 127.0.0.1 and ::1. Each upstream stays local.
     image: caddy:2.11.9-alpine@sha256:0bbb055bda6793c999bde78b1b5ce3e89f829fb031af2cf50056ea1246559fee
     container_name: infra-caddy
     profiles: [proxy]

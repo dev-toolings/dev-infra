@@ -1,4 +1,4 @@
-.PHONY: help install check-install uninstall dev stop restart ps logs doctor pair db-create db-list test feature-env-test version release
+.PHONY: help install check-install uninstall dev stop restart ps logs doctor pair db-create db-list test mission-check feature-env-test version release
 
 DEVHUB := ./bin/devhub
 BUMP ?= patch
@@ -59,6 +59,10 @@ db-list: ## List PostgreSQL databases
 # ─── Checks ───────────────────────────────────────────────────────────────
 test: ## Run CLI Bats tests
 	@bats tests/*.bats
+
+mission-check: ## Check Git and MCP handoff plus three Compose plans without starting services
+	@bats tests/mission.bats
+	@bun --no-env-file tools/check-mission-compose.ts
 
 feature-env-test: ## Run the isolated feature environment Docker scenario
 	@python3 tests/feature-environments.py
