@@ -1,76 +1,269 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CHECKOUT_DIR } from "../paths";
 import { createInterface } from "node:readline";
-import { DevHubError, type Action, type AppServices } from "@devhub/contracts";
-import type { Environment } from "@devhub/contracts";
+import { DevHubError, type Action, type AppServices, type CreateEnvironment, type Environment } from "@devhub/contracts";
 import { redactOutput, redactText } from "../operations/logger";
 
 /**
  * MCP over stdio for coding agents: newline-delimited JSON-RPC, tools only.
- * It runs as the local user, like the CLI: whoever can start it can already run `devhub`.
+ * Scope restricts this server's tools. It does not sandbox the local user.
  */
-type Tool = { name: string; description: string; inputSchema: Record<string, unknown>; call: (args: Record<string, unknown>) => Promise<unknown> };
+export type McpScope = { project: string; mission: string } | { operator: true };
+type Fields = Record<string, unknown>;
+type Tool = { name: string; description: string; inputSchema: ReturnType<typeof object>; call: (args: Fields) => Promise<unknown> };
 type Request = { jsonrpc: "2.0"; id?: string | number | null; method: string; params?: Record<string, unknown> };
 
 const PROTOCOL = "2025-06-18";
-/** Complete output, secrets redacted: a test run or a long file must reach the agent whole. */
-const commandOutput = (result: { code: number; stdout: string; stderr: string }) =>
-  `exit code ${result.code}\n--- stdout\n${redactOutput(result.stdout) as string}\n--- stderr\n${redactOutput(result.stderr) as string}`;
+const operatorTools = new Set(["project_action", "project_status", "project_logs", "exec"]);
+const projectId = /^[a-z0-9][a-z0-9_-]{0,55}$/;
+const missionId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/;
+const profiles = ["code", "tests", "application"] as const;
+class ToolError extends DevHubError {
+  constructor(message: string, code: string, readonly data?: unknown, readonly output?: string) { super(message, code); }
+}
+const denied = (): never => { throw new DevHubError("This tool or target is outside the MCP assignment", "scope_denied", 403); };
+const cliApproval = (): never => { throw new DevHubError("Purge and forced removal require separate approval in the CLI", "cli_approval_required", 403); };
+const updateRequired = (): never => { throw new DevHubError("Update DevHub on this host to use this feature operation", "unsupported_host", 501); };
+/** Keep the complete command output, including when a test exits nonzero. */
+function commandOutput(result: { code: number; stdout: string; stderr: string }): string {
+  const output = `exit code ${result.code}\n--- stdout\n${redactOutput(result.stdout) as string}\n--- stderr\n${redactOutput(result.stderr) as string}`;
+  if (result.code !== 0) throw new ToolError("Command exited with a nonzero status", "command_failed", { exitCode: result.code }, output);
+  return output;
+}
 const text = (value: unknown) => typeof value === "string" ? value : JSON.stringify(redactOutput(value), null, 2);
-const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
+const object = (properties: Fields, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const string = (description: string) => ({ type: "string", description });
-function arg<T>(args: Record<string, unknown>, name: string, type: "string" | "number" | "boolean", optional = false): T {
-  const value = args[name];
+const isRecord = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
+function arg<T>(args: Fields, name: string, type: "string" | "number" | "boolean", optional = false): T {
+  const value = Object.hasOwn(args, name) ? args[name] : undefined;
   if (value === undefined && optional) return undefined as T;
-  if (typeof value !== type) throw new DevHubError(`${name} must be a ${type}`);
+  if (typeof value !== type || (typeof value === "number" && !Number.isFinite(value))) throw new DevHubError(`${name} must be a ${type}`);
   return value as T;
 }
 
-export function mcpTools(services: AppServices): Tool[] {
-  const { catalog, operations, projects } = services;
-  const features = () => services.environments ?? (() => { throw new DevHubError("Feature environments are unavailable", "environments_unavailable", 503); })();
-  /** What an agent needs to work in a feature: where its code is and where it answers. */
-  const feature = (env: Environment) => ({
-    id: env.id, project: env.project, feature: env.feature, observed: env.observed, operation: env.operation,
-    url: env.preview?.domainUrl ?? env.preview?.url, worktrees: env.repos.map(({ name, path, branch }) => ({ name, path, branch })),
+function validScope(scope: unknown): McpScope | undefined {
+  if (!isRecord(scope)) return undefined;
+  if (Object.hasOwn(scope, "operator") && scope.operator === true && Object.keys(scope).length === 1) return { operator: true };
+  if (!Object.hasOwn(scope, "operator") && Object.keys(scope).length === 2 && Object.hasOwn(scope, "project") && Object.hasOwn(scope, "mission") &&
+      typeof scope.project === "string" && projectId.test(scope.project) &&
+      typeof scope.mission === "string" && missionId.test(scope.mission)) {
+    return { project: scope.project, mission: scope.mission };
+  }
+}
+
+function feature(env: Environment) {
+  const operation = env.operation;
+  const preview = env.preview && {
+    url: env.preview.url, domainUrl: env.preview.domainUrl, port: env.preview.port, tunnel: env.preview.tunnel,
+    urls: Object.entries(env.preview.urls ?? {}).map(([label, url]) => ({ label, url })),
+  };
+  return {
+    id: env.id, project: env.project, feature: env.feature, mission: env.mission, profile: env.profile,
+    desired: env.desired, observed: env.observed, lastCheck: env.lastCheck,
+    operation: operation && {
+      id: operation.id, action: operation.action, state: operation.state, step: operation.step,
+      startedAt: operation.startedAt, updatedAt: operation.updatedAt, error: operation.error && { code: operation.error.code },
+    },
+    url: preview?.domainUrl ?? preview?.url, preview,
+    worktrees: env.repos.map(({ name, path, branch, ref, sha, head, inputs, external, dirty, removed }) => ({
+      name, path, branch, ref, sha, head, inputs, external: external === true, dirty, removed,
+    })),
+    data: { database: env.database, volumes: env.resources.volumes.map(({ name }) => name) },
     ...(env.database ? { database: env.database } : {}),
-  });
-  return [
+  };
+}
+
+function createRefs(args: Fields): CreateEnvironment["refs"] {
+  const base = arg<string | undefined>(args, "base", "string", true);
+  const refs = args.refs;
+  if (base === "") throw new DevHubError("base must be a nonempty Git ref");
+  if (refs === undefined) return base ? { "*": base } : undefined;
+  if (!isRecord(refs) || Object.entries(refs).some(([name, ref]) =>
+    (name !== "*" && !/^[a-z][a-z0-9_-]{0,47}$/.test(name)) || typeof ref !== "string" || !ref)) {
+    throw new DevHubError("refs must map repository names to nonempty Git refs");
+  }
+  if (base && Object.hasOwn(refs, "*")) throw new DevHubError("Use either base or the wildcard ref");
+  return { ...(base ? { "*": base } : {}), ...refs } as Record<string, string>;
+}
+
+export function mcpTools(services: AppServices, scope?: McpScope): Tool[] {
+  const selected = validScope(scope);
+  if (!selected) return [];
+  const assignment = "project" in selected ? selected : undefined;
+  const { catalog, operations, projects } = services;
+  const features = () => {
+    if (!services.environments) throw new DevHubError("Feature environments are unavailable", "environments_unavailable", 503);
+    return services.environments;
+  };
+  const owns = (env: Environment) => !assignment || env.project === assignment.project && env.mission === assignment.mission;
+  const checkOwned = (env: Environment) => { if (!owns(env)) denied(); return env; };
+  const result = (env: Environment) => {
+    const data = feature(checkOwned(env));
+    if (env.operation?.state === "failed") {
+      throw new ToolError("Feature operation failed. Check the step and the operation log.", env.operation.error?.code ?? "operation_failed", data);
+    }
+    return data;
+  };
+  const target = (args: Fields) => {
+    const id = arg<string>(args, "id", "string");
+    const host = features();
+    const entry = assignment ? host.list().find((env) => env.id === id && owns(env)) : undefined;
+    if (assignment && !entry) denied();
+    return { host, id, entry };
+  };
+  const createInput = (args: Fields): CreateEnvironment => {
+    const project = arg<string | undefined>(args, "project", "string", !!assignment);
+    if (assignment && project !== undefined && project !== assignment.project) denied();
+    const featureName = arg<string>(args, "feature", "string");
+    const mission = assignment?.mission ?? arg<string | undefined>(args, "mission", "string", true);
+    const profile = arg<CreateEnvironment["profile"]>(args, "profile", "string", true);
+    if (profile !== undefined && !profiles.includes(profile)) throw new DevHubError("profile must be code, tests or application");
+    const newBranch = arg<string | undefined>(args, "newBranch", "string", true);
+    const refs = createRefs(args);
+    const key = arg<string | undefined>(args, "idempotencyKey", "string", true);
+    if (key !== undefined && !/^[\x21-\x7e]{1,160}$/.test(key)) throw new DevHubError("Invalid idempotency key", "invalid_idempotency_key");
+    const idempotencyKey = assignment && key !== undefined
+      ? "mcp:" + createHash("sha256").update(JSON.stringify([assignment.project, assignment.mission, key])).digest("hex")
+      : key;
+    return { project: assignment?.project ?? project!, feature: featureName,
+      ...(mission !== undefined ? { mission } : {}), ...(profile !== undefined ? { profile } : {}),
+      ...(newBranch !== undefined ? { newBranch } : {}), ...(refs ? { refs } : {}), ...(idempotencyKey ? { idempotencyKey } : {}),
+    };
+  };
+  const createFields = {
+    project: string(assignment ? "Assigned project ID, default to the session project" : "ID of a DevHub project or recipe"),
+    feature: string("Name of the feature"), base: string("Default Git ref for the repositories"),
+    refs: { type: "object", additionalProperties: { type: "string" }, description: "Git refs by repository name" },
+    newBranch: string("Name of a new feature branch"), profile: { type: "string", enum: profiles },
+    ...(assignment ? {} : { mission: string("Mission identifier") }),
+  };
+  const createRequired = assignment ? ["feature"] : ["project", "feature"];
+  const idSchema = { id: string("Feature environment ID") };
+  const tools: Tool[] = [
     {
       name: "projects_list", description: "List the DevHub projects with their URL, and the feature environments with their worktrees and preview URL.", inputSchema: object({}),
       call: async () => ({
-        projects: catalog.listProjects().map((project) => ({ id: project.id, name: project.name, root: project.root, url: project.components.find((item) => item.url)?.url })),
-        features: (services.environments?.list() ?? []).filter((env) => env.desired !== "destroyed").map(feature),
+        ...(assignment ? { assignment } : {}),
+        projects: catalog.listProjects().filter((project) => !assignment || project.id === assignment.project)
+          .map((project) => ({ id: project.id, name: project.name, root: project.root, url: project.components.find((item) => item.url)?.url })),
+        features: (services.environments?.list() ?? []).filter((env) => owns(env) && env.desired !== "destroyed").map(feature),
       }),
     },
     {
-      name: "feature_create", description: "Create and start a feature environment: a worktree on a new branch of a DevHub project (or every repository of a recipe), its own containers, a private copy of its Postgres database and a preview URL. Edit the code in the returned worktree path.",
-      inputSchema: object({ project: string("ID of a DevHub project, or of a recipe"), feature: string("Name of the feature"), base: string("Git ref to start from, default the current HEAD"), idempotencyKey: string("Send the same key to retry a create safely") }, ["project", "feature"]),
+      name: "feature_plan", description: "Preview the selected worktrees, services, routes and capacity for a feature without creating it.",
+      inputSchema: object(createFields, createRequired),
       call: async (args) => {
-        const base = arg<string | undefined>(args, "base", "string", true), key = arg<string | undefined>(args, "idempotencyKey", "string", true);
-        return feature(await features().create({ project: arg(args, "project", "string"), feature: arg(args, "feature", "string"), ...(base ? { refs: { "*": base } } : {}), ...(key ? { idempotencyKey: key } : {}) }));
+        const input = createInput(args);
+        const host = features();
+        if (!host.plan) return updateRequired();
+        const plan = await host.plan(input);
+        if (assignment && (plan.project !== assignment.project || plan.mission !== assignment.mission)) denied();
+        return {
+          project: plan.project, feature: plan.feature, mission: plan.mission, profile: plan.profile,
+          repos: plan.repos.map(({ name, ref, sha, branch }) => ({ name, ref, sha, branch })),
+          services: plan.services, data: plan.data, routes: plan.routes, resources: plan.resources, isolation: plan.isolation,
+        };
       },
     },
     {
-      name: "feature_status", description: "State, preview URL and worktrees of a feature environment.", inputSchema: object({ id: string("Feature environment ID") }, ["id"]),
-      call: async (args) => feature(await features().status(arg(args, "id", "string"))),
+      name: "feature_create", description: "Create a feature on new worktrees with the selected code, tests or application profile. Edit the code in the returned worktree paths.",
+      inputSchema: object({ ...createFields, idempotencyKey: string("Reuse the same key and inputs when retransmitting a create") }, createRequired),
+      call: async (args) => {
+        const input = createInput(args);
+        const host = features();
+        if ((assignment || input.mission !== undefined || input.profile !== undefined || input.newBranch !== undefined) && !host.plan) {
+          return updateRequired();
+        }
+        return result(await host.create(input));
+      },
+    },
+    {
+      name: "feature_status", description: "State, all preview URLs and worktrees of a feature environment.", inputSchema: object(idSchema, ["id"]),
+      call: async (args) => {
+        const { host, id } = target(args);
+        return result(await host.status(id));
+      },
+    },
+    {
+      name: "feature_handoff", description: "Recover a mission's worktrees, revisions, checks, data inventory and URLs. The ID defaults to the assigned mission's sole environment.",
+      inputSchema: object(idSchema, assignment ? [] : ["id"]),
+      call: async (args) => {
+        if (assignment && args.id === undefined) {
+          const matches = features().list().filter(owns);
+          const active = matches.filter((env) => env.desired !== "destroyed");
+          const candidates = active.length ? active : matches;
+          if (!candidates.length) return denied();
+          if (candidates.length > 1) throw new DevHubError("Multiple environments match the assignment. Provide an ID.", "ambiguous_mission");
+          args = { id: candidates[0]!.id };
+        }
+        const { host, id } = target(args);
+        return result(await host.status(id));
+      },
+    },
+    {
+      name: "feature_start", description: "Start an existing feature environment.", inputSchema: object(idSchema, ["id"]),
+      call: async (args) => {
+        const { host, id } = target(args);
+        return result(await host.start(id));
+      },
+    },
+    {
+      name: "feature_stop", description: "Stop an existing feature environment.", inputSchema: object(idSchema, ["id"]),
+      call: async (args) => {
+        const { host, id } = target(args);
+        return result(await host.stop(id));
+      },
+    },
+    {
+      name: "feature_retry", description: "Resume an interrupted or failed creation or start. Pass retryStep only after checking the effects of a step that needs explicit retry.",
+      inputSchema: object({ ...idSchema, retryStep: string("Explicit recipe step ID to retry") }, ["id"]),
+      call: async (args) => {
+        const { host, id, entry } = target(args);
+        if (!host.resume) return updateRequired();
+        const operation = (entry ?? host.list().find((env) => env.id === id))?.operation;
+        if (operation?.action === "destroy") return cliApproval();
+        if (!operation || !["create", "start"].includes(operation.action) || operation.state === "succeeded") {
+          throw new DevHubError("No interrupted or failed creation or start is recorded for this environment", "not_retryable", 409);
+        }
+        return result(await host.resume(id, arg(args, "retryStep", "string", true)));
+      },
+    },
+    {
+      name: "feature_test", description: "Run the checks declared in the feature recipe's test phase.", inputSchema: object(idSchema, ["id"]),
+      call: async (args) => {
+        const { host, id } = target(args);
+        return result(await host.test(id));
+      },
+    },
+    {
+      name: "feature_logs", description: "Read a feature's container logs or operation log.", inputSchema: object({
+        ...idSchema, service: string("Compose service, or operation for the lifecycle log"),
+        tail: { type: "integer", minimum: 1, maximum: 1000, description: "Default 100" },
+      }, ["id"]),
+      call: async (args) => {
+        const { host, id } = target(args);
+        return host.logs(id, arg(args, "service", "string", true), arg(args, "tail", "number", true));
+      },
     },
     {
       name: "feature_exec", description: "Run a shell command in a service container of a feature environment (tests, migrations, linters). Never runs on the host.",
-      inputSchema: object({ id: string("Feature environment ID"), command: string("Shell command, run with sh -c"), service: string("Compose service, default app"), timeoutSeconds: { type: "number", description: "Default 120, at most 600" } }, ["id", "command"]),
+      inputSchema: object({ ...idSchema, command: string("Shell command, run with sh -c"), service: string("Compose service, default app"), timeoutSeconds: { type: "number", description: "Default 120, at most 600" } }, ["id", "command"]),
       call: async (args) => {
+        const { host, id } = target(args);
         const timeout = Math.min(Math.max(arg<number | undefined>(args, "timeoutSeconds", "number", true) ?? 120, 1), 600);
-        const result = await features().exec(arg(args, "id", "string"), arg<string | undefined>(args, "service", "string", true) ?? "app", ["sh", "-c", arg(args, "command", "string")], timeout * 1000);
-        return commandOutput(result);
+        const execution = await host.exec(id, arg<string | undefined>(args, "service", "string", true) ?? "app", ["sh", "-c", arg(args, "command", "string")], Math.round(timeout * 1000));
+        return commandOutput(execution);
       },
     },
     {
-      name: "feature_destroy", description: "Remove the containers of a feature environment. Its branch is always kept. purgeData also drops its volumes and database; removeWorktrees also removes its folders, and refuses uncommitted changes and ignored files unless force is true.",
-      inputSchema: object({ id: string("Feature environment ID"), purgeData: { type: "boolean" }, removeWorktrees: { type: "boolean" }, force: { type: "boolean" } }, ["id"]),
-      call: async (args) => feature(await features().destroy(arg(args, "id", "string"), {
-        purgeData: arg(args, "purgeData", "boolean", true) ?? false, removeWorktrees: arg(args, "removeWorktrees", "boolean", true) ?? false, force: arg(args, "force", "boolean", true) ?? false,
-      })),
+      name: "feature_destroy", description: "Remove a feature's containers and keep its branch and data. Optionally remove a clean DevHub-owned worktree.",
+      inputSchema: object({ ...idSchema, removeWorktrees: { type: "boolean" } }, ["id"]),
+      call: async (args) => {
+        const { host, id } = target(args);
+        return result(await host.destroy(id, { removeWorktrees: arg(args, "removeWorktrees", "boolean", true) ?? false }));
+      },
     },
     {
       name: "project_action", description: "Start, stop or restart a project.",
@@ -78,7 +271,9 @@ export function mcpTools(services: AppServices): Tool[] {
       call: async (args) => {
         const action = arg<string>(args, "action", "string");
         if (!["start", "stop", "restart"].includes(action)) throw new DevHubError("action must be start, stop or restart");
-        return operations.execute(catalog.getProject(arg(args, "project", "string")).id, action as Action);
+        const operation = await operations.execute(catalog.getProject(arg(args, "project", "string")).id, action as Action);
+        if (operation.state === "failed") throw new ToolError("Project operation failed", "operation_failed", { id: operation.id });
+        return operation;
       },
     },
     {
@@ -87,7 +282,11 @@ export function mcpTools(services: AppServices): Tool[] {
     },
     {
       name: "project_logs", description: "Latest log lines of a project.", inputSchema: object({ project: string("Project ID"), limit: { type: "number", description: "At most 500, default 100" } }, ["project"]),
-      call: async (args) => (await operations.logs(arg(args, "project", "string"), { limit: Math.min(arg<number | undefined>(args, "limit", "number", true) ?? 100, 500) })).map((entry) => `${entry.time} ${entry.stream}: ${entry.message}`).join("\n"),
+      call: async (args) => {
+        const limit = Math.min(arg<number | undefined>(args, "limit", "number", true) ?? 100, 500);
+        const logs = await operations.logs(arg(args, "project", "string"), { limit });
+        return redactOutput(logs.map((entry) => `${entry.time} ${entry.stream}: ${entry.message}`).join("\n"));
+      },
     },
     {
       name: "exec", description: "Run a shell command in the app container of a project DevHub runs in Docker (tests, migrations, linters). Never runs on the host.",
@@ -99,6 +298,7 @@ export function mcpTools(services: AppServices): Tool[] {
       },
     },
   ];
+  return assignment ? tools.filter(({ name }) => !operatorTools.has(name)) : tools;
 }
 
 export async function handleMcp(message: unknown, tools: Tool[]): Promise<Record<string, unknown> | undefined> {
@@ -120,12 +320,38 @@ export async function handleMcp(message: unknown, tools: Tool[]): Promise<Record
     case "ping": return reply({});
     case "tools/list": return reply({ tools: tools.map(({ call: _call, ...tool }) => tool) });
     case "tools/call": {
-      const tool = tools.find((item) => item.name === request.params?.name);
-      if (!tool) return failure(-32602, `Unknown tool: ${String(request.params?.name)}`);
+      const name = request.params?.name;
+      if (typeof name !== "string") return failure(-32602, "Missing or invalid tool name");
+      const tool = tools.find((item) => item.name === name);
       try {
-        return reply({ content: [{ type: "text", text: text(await tool.call((request.params?.arguments ?? {}) as Record<string, unknown>)) }] });
+        if (!tool) {
+          if (operatorTools.has(name)) denied();
+          return failure(-32602, "Unknown tool");
+        }
+        const supplied = request.params?.arguments;
+        if (supplied !== undefined && !isRecord(supplied)) throw new DevHubError("Tool arguments must be an object");
+        const args = { ...supplied };
+        if (name === "feature_destroy") {
+          for (const flag of ["purgeData", "force"]) {
+            if (Object.hasOwn(args, flag) && args[flag] !== false) cliApproval();
+            delete args[flag];
+          }
+        }
+        if (Object.hasOwn(args, "mission") && !Object.hasOwn(tool.inputSchema.properties, "mission")) denied();
+        if (Object.keys(args).some((key) => !Object.hasOwn(tool.inputSchema.properties, key))) {
+          throw new DevHubError("Unexpected tool argument");
+        }
+        return reply({ content: [{ type: "text", text: text(await tool.call(args)) }] });
       } catch (error) {
-        return reply({ content: [{ type: "text", text: redactText(error instanceof Error ? error.message : "Operation failed") }], isError: true });
+        const code = error instanceof DevHubError ? error.code : "operation_failed";
+        const message = error instanceof DevHubError ? redactText(error.message) : "Operation failed";
+        const data = error instanceof ToolError ? error.data : undefined;
+        const output = error instanceof ToolError ? error.output : undefined;
+        const structuredContent = { code, ...(data !== undefined ? { data: redactOutput(data) } : {}) };
+        return reply({
+          content: [{ type: "text", text: output ?? (data === undefined ? message : `${message}\n${text(structuredContent)}`) }],
+          structuredContent, isError: true,
+        });
       }
     }
     default: return failure(-32601, `Method not found: ${request.method}`);
@@ -133,8 +359,10 @@ export async function handleMcp(message: unknown, tools: Tool[]): Promise<Record
 }
 
 /** One request at a time: operations already serialize per project, and agents wait for each answer. */
-export async function serveMcp(services: AppServices): Promise<number> {
-  const tools = mcpTools(services);
+export async function serveMcp(services: AppServices, scope?: McpScope): Promise<number> {
+  const selected = validScope(scope);
+  if (!selected) throw new DevHubError("Use --project and --mission together, or explicitly select --operator", "scope_required");
+  const tools = mcpTools(services, selected);
   const lines = createInterface({ input: process.stdin });
   for await (const line of lines) {
     if (!line.trim()) continue;
