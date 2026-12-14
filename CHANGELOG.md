@@ -202,6 +202,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs:watch` scripts. The Markdown guides stay in `docs/`.
 
 ### Fixed
+- A `hardened` service that mounts a worktree read-only now runs as the host user.
+  As root without capabilities it could not read the 0700 worktree, so the
+  first step of a mission failed with `CouldntReadCurrentDirectory`.
 - Revision integration (`env integrate`, `--merge`) works with Git 2.43, the
   Ubuntu 24.04 version. It no longer passes `--no-lazy-fetch`, an option added in
   Git 2.44, and sets `GIT_NO_LAZY_FETCH=1` instead.
