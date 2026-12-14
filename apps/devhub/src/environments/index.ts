@@ -17,7 +17,7 @@ import { inside, listRecipes, readRecipe, readRecipeFile, recipeError, recipeId 
 import { renderCompose, verifyComposePaths } from "./compose";
 import { prepareProject, projectRecipe, purgeProjectDatabase } from "./project";
 import { installFeatureTimer } from "./timer";
-import { removalBlockers } from "./worktree-changes";
+import { removalBlockers, unchangedCopies } from "./worktree-changes";
 import type { CreateEnvironment, DestroyOptions, Environment, EnvironmentOperation, EnvironmentPlan, EnvironmentRepo, Observed, Recipe } from "@devhub/contracts";
 
 const registry = "feature_environments";
@@ -965,6 +965,11 @@ export class Environments {
         this.step(entry, "remove-worktree:" + repo.name);
         await this.lock(await this.repoLockKey(repo), async () => {
           if (await this.checkRemoval(entry, repo, flags.force)) {
+            // Git refuses untracked files without --force: drop the verified, unchanged recipe copies first.
+            if (!flags.force) {
+              const copies = entry.recipe.localFiles.filter((item) => item.repository === repo.name);
+              for (const target of unchangedCopies(repo.path, copies)) unlinkSync(join(repo.path, target));
+            }
             await this.gitRequired(repo.source, ["worktree", "remove", ...(flags.force ? ["--force"] : []), "--", repo.path], "Git refused to remove the verified worktree");
           }
           repo.removed = true;
@@ -989,7 +994,7 @@ export class Environments {
     if (repo.external) fail("This checkout belongs to the caller. Retire without --remove-worktrees.", "external_worktree");
     if (!await this.worktree(entry, repo)) return false;
     if (force) return true;
-    const status = await this.gitRequired(repo.path, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored"], "Cannot verify worktree changes");
+    const status = await this.gitRequired(repo.path, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching"], "Cannot verify worktree changes");
     const copies = entry.recipe.localFiles.filter((item) => item.repository === repo.name);
     if (removalBlockers(status, repo.path, copies).length) {
       fail(`Worktree ${repo.name} has changed, untracked, ignored or local files. Preserve the files or explicitly use --force with --remove-worktrees.`, "dirty_worktree");

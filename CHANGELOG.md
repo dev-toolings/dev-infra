@@ -209,7 +209,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged instead of doubled.
 - Compose files kept in a subfolder resolve their relative paths from their own folder.
 - `env destroy --remove-worktrees` no longer refuses a worktree that only holds
-  unchanged recipe local files.
+  unchanged recipe local files. It deletes those copies first, since Git refuses
+  to remove a checkout with untracked files.
+- `env destroy --remove-worktrees` reports ignored dependencies (`vendor/`,
+  `node_modules/`) as a dirty worktree. It failed with `output_limit` because Git
+  listed every ignored file, over 12 MB for a real Symfony and Next.js mission.
 - Discovery follows simple Makefile variables to Compose files in subfolders.
 - A failed launch shows Compose's last error line, and long step logs keep their end.
 - The panel shows the one-minute idle timer when it is active.

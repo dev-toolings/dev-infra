@@ -441,3 +441,57 @@ test("resume retries a create that failed while starting its services", async ()
     f.close();
   }
 });
+
+test("destroy without force removes a worktree whose only extra files are unchanged recipe copies", async () => {
+  const f = fixture(async (argv, options) => argv[0] === "git" ? execCommand(argv, options) : { code: 0, stdout: "", stderr: "" },
+    { configuration: serviceInventory([]) });
+  try {
+    const source = join(f.stateDir, "..", "repo"), path = join(f.entry.worktreeRoot, id, "app"), copy = join(f.stateDir, "..", "local.yml");
+    mkdirSync(source);
+    f.catalog.addRoot(source);
+    const git = (...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", ...args], { cwd: source });
+      if (r.exitCode) throw new Error("fixture Git setup failed");
+      return r.stdout.toString().trim();
+    };
+    git("init", "--initial-branch=main");
+    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "base");
+    git("worktree", "add", "-b", "trial", path);
+    writeFileSync(copy, "services: {}\n");
+    mkdirSync(join(path, "conf"));
+    writeFileSync(join(path, "conf", "local.yml"), "services: {}\n");
+    const repo = { name: "app", path, source, ref: "HEAD", sha: git("rev-parse", "HEAD"), branch: "trial", attach: false, prepared: true };
+    const recipe = { ...f.entry.recipe, localFiles: [{ repository: "app", source: copy, target: "conf/local.yml" }] };
+    f.catalog.putRecord("feature_environments", id, { ...f.entry, recipe, repos: [repo], copied: ["app/conf/local.yml"] });
+    expect(await f.environments.destroy(id, { removeWorktrees: true })).toMatchObject({ observed: "destroyed", operation: { state: "succeeded" } });
+    expect(existsSync(path)).toBe(false);
+    expect(readFileSync(copy, "utf8")).toBe("services: {}\n");
+  } finally { f.close(); }
+});
+
+test("destroy without force refuses a large ignored directory with the dirty worktree error", async () => {
+  const f = fixture(async (argv, options) => argv[0] === "git" ? execCommand(argv, options) : { code: 0, stdout: "", stderr: "" },
+    { configuration: serviceInventory([]) });
+  try {
+    const source = join(f.stateDir, "..", "repo"), path = join(f.entry.worktreeRoot, id, "app");
+    mkdirSync(source);
+    f.catalog.addRoot(source);
+    const git = (...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", ...args], { cwd: source });
+      if (r.exitCode) throw new Error("fixture Git setup failed");
+      return r.stdout.toString().trim();
+    };
+    git("init", "--initial-branch=main");
+    writeFileSync(join(source, ".gitignore"), "vendor/\n");
+    git("add", ".gitignore");
+    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "base");
+    git("worktree", "add", "-b", "trial", path);
+    // Listed file by file, these names exceed the 1 MiB Git output limit (as composer and bun installs do).
+    mkdirSync(join(path, "vendor"));
+    for (let i = 0; i < 5_000; i++) writeFileSync(join(path, "vendor", `${String(i).padStart(5, "0")}-${"p".repeat(200)}`), "");
+    const repo = { name: "app", path, source, ref: "HEAD", sha: git("rev-parse", "HEAD"), branch: "trial", attach: false, prepared: true };
+    f.catalog.putRecord("feature_environments", id, { ...f.entry, repos: [repo] });
+    expect(await f.environments.destroy(id, { removeWorktrees: true })).toMatchObject({ operation: { state: "failed", error: { code: "dirty_worktree" } } });
+    expect(existsSync(join(path, "vendor"))).toBe(true);
+  } finally { f.close(); }
+});
