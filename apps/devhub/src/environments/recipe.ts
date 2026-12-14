@@ -86,7 +86,7 @@ export function listRecipes(directory: string): { id: string }[] {
   }
 }
 export function parseRecipe(raw: unknown): Recipe {
-  const input = object(raw, "recipe", ["version", "repositories", "compose", "routes", "steps", "shared", "isolation", "capabilities", "internet", "resources", "idleMinutes", "localFiles", "previewDomain", "data", "dataClients", "bootstrapServices", "testServices", "origins", "native", "hostAccess"]);
+  const input = object(raw, "recipe", ["version", "repositories", "compose", "routes", "steps", "shared", "isolation", "capabilities", "internet", "resources", "idleMinutes", "localFiles", "previewDomain", "data", "dataClients", "bootstrapServices", "testServices", "origins", "native", "hostAccess", "databaseUrlQuery"]);
   if (input.version !== 1) recipeError("Only recipe version 1 is supported");
   const repositories = fromRecord(input.repositories, "repositories", (name, rawRepo) => {
     string(name, "repository name", identifier);
@@ -181,6 +181,9 @@ export function parseRecipe(raw: unknown): Recipe {
     return distinct(array(value, "capabilities", (item) => string(item, "capability", keptCapability)), "capabilities");
   });
   const internet = distinct(array(input.internet ?? [], "internet", service), "internet");
+  const databaseUrlQuery = input.databaseUrlQuery === undefined ? undefined
+    : string(input.databaseUrlQuery, "database URL query", /^[A-Za-z0-9_.~%-]+=[A-Za-z0-9_.~%-]*(?:&[A-Za-z0-9_.~%-]+=[A-Za-z0-9_.~%-]*)*$/);
+  if (databaseUrlQuery !== undefined && (databaseUrlQuery.length > 256 || !data?.postgres)) recipeError("databaseUrlQuery needs private PostgreSQL and at most 256 characters");
   if (isolation !== "hardened" && Object.keys(capabilities).length) recipeError("capabilities apply to the hardened isolation level only");
   if (isolation === "shared" && internet.length) recipeError("internet exceptions require dedicated or hardened isolation");
   const resources = object(input.resources ?? {}, "resources", ["cpus", "memoryMiB", "pids", "budget"]);
@@ -204,5 +207,6 @@ export function parseRecipe(raw: unknown): Recipe {
       ...(budget ? { budget: { cpus: number(budget.cpus, "CPU budget", 0.1, 1024, false),
         memoryMiB: number(budget.memoryMiB, "memory budget", 32, 1_048_576) } } : {}) },
     idleMinutes: number(input.idleMinutes ?? 1440, "idle minutes", 1, 43200), localFiles, previewDomain,
+    ...(databaseUrlQuery === undefined ? {} : { databaseUrlQuery }),
   };
 }

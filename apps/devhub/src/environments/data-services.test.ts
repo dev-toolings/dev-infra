@@ -38,3 +38,13 @@ test("private data requires isolated, explicitly versioned images", () => {
   }
   expect(existsSync(join(root, "private-data"))).toBe(false);
 });
+
+test("a recipe query such as Doctrine's serverVersion reaches DATABASE_URL and DB_URL only when asked", () => {
+  const plain = fixture(), doctrine = fixture();
+  doctrine.recipe.databaseUrlQuery = "serverVersion=17&charset=utf8";
+  const without = renderPrivateData(plain.recipe, plain.root).links, withQuery = renderPrivateData(doctrine.recipe, doctrine.root).links;
+  expect(without.DATABASE_URL).toMatch(/@postgres:5432\/devhub$/);
+  expect(withQuery.DATABASE_URL).toMatch(/@postgres:5432\/devhub\?serverVersion=17&charset=utf8$/);
+  expect(withQuery.DB_URL).toBe(withQuery.DATABASE_URL);
+  expect(withQuery.REDIS_URL).not.toContain("serverVersion");
+});

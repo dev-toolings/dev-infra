@@ -27,6 +27,8 @@ export interface Recipe {
   testServices?: string[];
   /** Private, versioned data images. Keys are also the service names. */
   data?: Partial<Record<DataService, string>>;
+  /** Appended to the private PostgreSQL DATABASE_URL and DB_URL, e.g. `serverVersion=16` for Doctrine. */
+  databaseUrlQuery?: string;
   dataClients?: string[];
   /** Service to environment variable to route host label. */
   origins?: Record<string, Record<string, string>>;
