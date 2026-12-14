@@ -28,3 +28,10 @@ test("an edited local file, another untracked file or an ignored file still bloc
   expect(removalBlockers("?? ops/overlay.yml\n", f.worktree, f.copies)).toEqual(["?? ops/overlay.yml"]);
   expect(removalBlockers("", f.worktree, f.copies)).toEqual(["local ops/overlay.yml"]);
 });
+
+test("an ignored directory blocks unless it holds only unchanged local files", () => {
+  const f = fixture();
+  expect(removalBlockers("!! ops/\n", f.worktree, f.copies)).toEqual([]);
+  writeFileSync(join(f.worktree, "ops", "cache.bin"), "x");
+  expect(removalBlockers("!! ops/\n", f.worktree, f.copies)).toEqual(["!! ops/"]);
+});

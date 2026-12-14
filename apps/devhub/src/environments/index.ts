@@ -994,7 +994,7 @@ export class Environments {
     if (repo.external) fail("This checkout belongs to the caller. Retire without --remove-worktrees.", "external_worktree");
     if (!await this.worktree(entry, repo)) return false;
     if (force) return true;
-    const status = await this.gitRequired(repo.path, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored"], "Cannot verify worktree changes");
+    const status = await this.gitRequired(repo.path, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching"], "Cannot verify worktree changes");
     const copies = entry.recipe.localFiles.filter((item) => item.repository === repo.name);
     if (removalBlockers(status, repo.path, copies).length) {
       fail(`Worktree ${repo.name} has changed, untracked, ignored or local files. Preserve the files or explicitly use --force with --remove-worktrees.`, "dirty_worktree");
