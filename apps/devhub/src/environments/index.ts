@@ -17,6 +17,7 @@ import { inside, listRecipes, readRecipe, readRecipeFile, recipeError, recipeId 
 import { renderCompose, verifyComposePaths } from "./compose";
 import { prepareProject, projectRecipe, purgeProjectDatabase } from "./project";
 import { installFeatureTimer } from "./timer";
+import { removalBlockers } from "./worktree-changes";
 import type { CreateEnvironment, DestroyOptions, Environment, EnvironmentOperation, EnvironmentPlan, EnvironmentRepo, Observed, Recipe } from "@devhub/contracts";
 
 const registry = "feature_environments";
@@ -977,7 +978,8 @@ export class Environments {
     if (!await this.worktree(entry, repo)) return false;
     if (force) return true;
     const status = await this.gitRequired(repo.path, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored"], "Cannot verify worktree changes");
-    if (status || entry.recipe.localFiles.some((item) => item.repository === repo.name && existsSync(join(repo.path, item.target)))) {
+    const copies = entry.recipe.localFiles.filter((item) => item.repository === repo.name);
+    if (removalBlockers(status, repo.path, copies).length) {
       fail(`Worktree ${repo.name} has changed, untracked, ignored or local files. Preserve the files or explicitly use --force with --remove-worktrees.`, "dirty_worktree");
     }
     // gitRun deliberately ignores submodule changes. Prevent recursive deletion of submodule work.
