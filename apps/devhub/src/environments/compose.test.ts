@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Catalog } from "../catalog";
@@ -410,4 +410,14 @@ test("keeps literal dollars and backslashes once, as Compose escapes the normali
   const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
   expect(model.services.api.environment).toEqual({ HOSTS: "^(.+\\.localhost|core)$$", PRICE: "5$$" });
   expect(readFileSync(join(f.output, "compose.vars"), "utf8")).toContain("HOSTS='^(.+\\.localhost|core)$'");
+});
+
+test("resolves relative paths from the folder of a Compose file kept in a subfolder", async () => {
+  const f = fixture();
+  mkdirSync(join(f.repo, "ops", "local"), { recursive: true });
+  writeFileSync(join(f.repo, "ops", "local", "compose.yml"), "services:\n  api:\n    build: ../../app\n");
+  f.recipe.compose.files = [{ repository: "app", path: "ops/local/compose.yml" }];
+  await renderCompose(f.run, f.recipe, f.env, f.output);
+  const config = f.commands.find((argv) => argv.includes("--env-file") && !argv.includes("/dev/null"))!;
+  expect(config[config.indexOf("--project-directory") + 1]).toBe(join(realpathSync(f.repo), "ops", "local"));
 });
