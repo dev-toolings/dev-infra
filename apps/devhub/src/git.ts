@@ -34,6 +34,8 @@ export async function gitRun(run: Executor, argv: string[], options: ExecOptions
   const verb = argv[offset];
   if (!verb || !commands.has(verb)) throw new DevHubError("Explicit Git command required");
   if (verb === "commit-tree") Object.assign(env, { GIT_AUTHOR_DATE: integrationDate, GIT_COMMITTER_DATE: integrationDate });
+  // The variable, unlike the --no-lazy-fetch option (Git 2.44), does not make Ubuntu 24.04's Git 2.43 refuse the command.
+  if (integrationCommands.has(verb)) env.GIT_NO_LAZY_FETCH = "1";
   if (!["init", "rev-parse", "config", "check-ref-format"].includes(verb) || (verb === "rev-parse" && argv.includes("--show-toplevel"))) {
     const check = await run([...prefix, ...location, "config", "--no-includes", "--name-only", "--get-regexp", "^(core\\.worktree$|gpg\\..*program$|include\\.|includeif\\.|filter\\.|merge\\..*\\.driver$|diff\\..*\\.(command|textconv)$)"], opts);
     if (check.code === 0 && check.stdout.trim()) throw new DevHubError("Repository has external configuration or filters; manual review required", "unsafe_git", 409);
@@ -86,7 +88,7 @@ export async function gitRun(run: Executor, argv: string[], options: ExecOptions
   const safeArgs = verb === "status" ? [...argv.slice(0, offset + 1), "--ignore-submodules=all", ...argv.slice(offset + 1)] : ["diff", "show", "log"].includes(verb) ? [...argv.slice(0, offset + 1), "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", ...argv.slice(offset + 1)] : argv;
   const commandOptions = [];
   if (verb === "status") commandOptions.push("--no-optional-locks");
-  if (integrationCommands.has(verb)) commandOptions.push("--no-replace-objects", "--no-lazy-fetch");
+  if (integrationCommands.has(verb)) commandOptions.push("--no-replace-objects");
   if (verb === "merge-tree") {
     const left = argv.at(-2);
     if (!left || !gitObjectId.test(left)) throw new DevHubError("Git integration requires a pinned left commit", "invalid_ref", 400);

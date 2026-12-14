@@ -202,6 +202,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs:watch` scripts. The Markdown guides stay in `docs/`.
 
 ### Fixed
+- Revision integration (`env integrate`, `--merge`) works with Git 2.43, the
+  Ubuntu 24.04 version. It no longer passes `--no-lazy-fetch`, an option added in
+  Git 2.44, and sets `GIT_NO_LAZY_FETCH=1` instead.
 - Use compatible Laravel and Symfony dependency pins so Composer can install new PHP projects.
 - The check of new PHP projects no longer fails on publishing rules: they are private
   projects, so it runs `composer validate --no-check-publish`.

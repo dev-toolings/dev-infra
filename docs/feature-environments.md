@@ -81,7 +81,8 @@ unreferenced objects during preview, including synthetic merge commits with
 a fixed identity and timestamp. It leaves contributor refs, index and working
 files unchanged. Only committed changes are included. A conflict stops before
 runtime allocation. The resulting revision and ordered inputs are visible
-in the handoff. Use a recent Git with `--attr-source` and `--no-lazy-fetch`.
+in the handoff. Git 2.43 (Ubuntu 24.04) or later is required. Git 2.44 and
+later also refuse to fetch missing objects from a partial clone's remote.
 
 ## Adopt a registered project
 

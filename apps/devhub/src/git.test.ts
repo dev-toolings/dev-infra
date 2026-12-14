@@ -141,3 +141,19 @@ test("initialization refuses an existing forged Git pointer without following it
   await expect(gitRun(fake, ["-C", path, "init"])).rejects.toThrow("reinitialization");
   expect(calls).toBe(0);
 });
+
+test("integration reads pass lazy-fetch protection through the environment, which Git 2.43 accepts", async () => {
+  const { path, call } = await fixture();
+  writeFileSync(join(path, "file"), "fixture\n");
+  await call(["add", "file"]);
+  await call(["commit", "-m", "fixture"]);
+  const sha = (await call(["rev-parse", "HEAD"])).stdout.trim();
+  const seen: { argv: string[]; env?: Record<string, string> }[] = [];
+  const recording: Executor = async (argv, options = {}) => { seen.push({ argv, env: options.env }); return run(argv, options); };
+  const result = await gitRun(recording, ["-C", path, "cat-file", "-t", sha]);
+  expect(result.stdout.trim()).toBe("commit");
+  const read = seen.at(-1)!;
+  expect(read.argv).not.toContain("--no-lazy-fetch");
+  expect(read.argv).toContain("--no-replace-objects");
+  expect(read.env?.GIT_NO_LAZY_FETCH).toBe("1");
+});
