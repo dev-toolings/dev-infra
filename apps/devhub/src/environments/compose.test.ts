@@ -227,12 +227,23 @@ test("hardened isolation drops privileges, runs worktree writers as the host use
   expect(result.networks).toHaveLength(3);
 });
 
+test("hardened isolation runs a read-only worktree reader as the host user, since root without capabilities cannot read it", async () => {
+  const f = fixture();
+  f.recipe.isolation = "hardened";
+  f.model.services.api.volumes = [{ type: "bind", source: f.repo, target: "/app", read_only: true }];
+  await renderCompose(f.run, f.recipe, f.env, f.output);
+  const { api } = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8")).services;
+  expect(api.user).toBe(`${process.getuid!()}:${process.getgid!()}`);
+  f.model.services.api.user = "root";
+  await expect(renderCompose(f.run, f.recipe, f.env, f.output)).rejects.toThrow("runs as root with a worktree mount");
+});
+
 test("hardened isolation refuses a root service writing into a worktree and source capabilities", async () => {
   const root = fixture();
   root.recipe.isolation = "hardened";
   root.model.services.api.volumes = [{ type: "bind", source: root.repo, target: "/app" }];
   root.model.services.api.user = "root";
-  await expect(renderCompose(root.run, root.recipe, root.env, root.output)).rejects.toThrow("runs as root with a writable worktree mount");
+  await expect(renderCompose(root.run, root.recipe, root.env, root.output)).rejects.toThrow("runs as root with a worktree mount");
   root.model.services.api.user = String(process.getuid!());
   await expect(renderCompose(root.run, root.recipe, root.env, root.output)).rejects.toThrow("not as the host user");
   root.model.services.api.user = "1001:1001";

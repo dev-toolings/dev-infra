@@ -107,7 +107,7 @@ function validateModel(model: Model, selected: string[], shared: { networks: str
 
 /**
  * Drops every capability the recipe does not keep, forbids gaining privileges, runs services that
- * write into a worktree as the host user.
+ * mount a worktree as the host user: without DAC capabilities, no other user can read its 0700 root.
  */
 function hardenServices(model: Model, capabilities: Recipe["capabilities"], roots: string[]): void {
   for (const name of Object.keys(capabilities)) if (!Object.hasOwn(model.services, name)) fail(`Hardening names the unselected service ${name}`);
@@ -117,13 +117,13 @@ function hardenServices(model: Model, capabilities: Recipe["capabilities"], root
     const kept = capabilities[name] ?? [];
     if (kept.length) service.cap_add = [...kept];
     service.security_opt = [NO_NEW_PRIVILEGES];
-    const writesWorktree = (service.volumes ?? []).some((mount: Record<string, any>) => mount.type === "bind" && !mount.read_only && roots.some((root) => inside(root, String(mount.source))));
-    if (writesWorktree) {
+    const mountsWorktree = (service.volumes ?? []).some((mount: Record<string, any>) => mount.type === "bind" && roots.some((root) => inside(root, String(mount.source))));
+    if (mountsWorktree) {
       if (service.user === undefined) {
         if (uid === undefined || gid === undefined) fail("The host user ID is unavailable for a hardened worktree mount");
         service.user = `${uid}:${gid}`;
-      } else if (/^(?:0|root)(?::|$)/.test(String(service.user))) fail(`Compose service ${name} runs as root with a writable worktree mount`);
-      else if (String(service.user) !== `${uid}:${gid}`) fail(`Compose service ${name} writes a worktree as user ${service.user}, not as the host user ${uid}:${gid}`);
+      } else if (/^(?:0|root)(?::|$)/.test(String(service.user))) fail(`Compose service ${name} runs as root with a worktree mount`);
+      else if (String(service.user) !== `${uid}:${gid}`) fail(`Compose service ${name} mounts a worktree as user ${service.user}, not as the host user ${uid}:${gid}`);
     }
   }
 }
