@@ -30,7 +30,7 @@ export interface Recipe {
   /** Appended to the private PostgreSQL DATABASE_URL and DB_URL, e.g. `serverVersion=16` for Doctrine. */
   databaseUrlQuery?: string;
   dataClients?: string[];
-  /** Service to environment variable to route host label. */
+  /** Service to environment variable to route host label, optionally followed by a path: `api` or `mercure/.well-known/mercure`. */
   origins?: Record<string, Record<string, string>>;
   native?: NativeService[];
   /** Explicit host-to-container callback exceptions for trusted projects. */

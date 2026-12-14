@@ -42,6 +42,7 @@ the allocated port for the native target when a route declares a nominal port.
 A native service binds to `127.0.0.1` by default. In `origins`, name a route
 host label to supply its mission-specific URL to a native process. The
 example gives Vite the origin of this mission's API through `VITE_API_URL`.
+Write `api/v1` instead of `api` to append the path `/v1` to that URL.
 Use an optional `healthPath` in the native service entry to require a
 successful HTTP response. Without it, DevHub checks that the process is active
 and accepts TCP connections on the assigned address.

@@ -57,3 +57,14 @@ test("databaseUrlQuery needs private PostgreSQL and a plain query string", () =>
   expect(() => parseRecipe({ ...base, data: { postgres: "postgres:16-alpine" }, databaseUrlQuery: "a=b#c" })).toThrow();
   expect(parseRecipe({ ...base, data: { postgres: "postgres:16-alpine" } }).databaseUrlQuery).toBeUndefined();
 });
+
+test("an origin may append a path to its route URL, without dot segments or other characters", () => {
+  const routes = ["api", "mercure"].map((host) => ({ host, service: host, path: "/", port: 8080 }));
+  const origins = { api: { MERCURE_PUBLIC_URL: "mercure/.well-known/mercure", WEB: "api" } };
+  expect(parseRecipe(base({ routes, origins })).origins).toEqual(origins);
+  expect(() => parseRecipe(base({ routes, origins: { api: { HUB: "missing/.well-known/mercure" } } }))).toThrow("Unknown route host");
+  expect(() => parseRecipe(base({ routes, origins: { api: { HUB: "mercure/../admin" } } }))).toThrow(". or ..");
+  for (const value of ["mercure/hub?x=1", "mercure/a b", "Mercure/hub", "/hub"]) {
+    expect(() => parseRecipe(base({ routes, origins: { api: { HUB: value } } }))).toThrow();
+  }
+});

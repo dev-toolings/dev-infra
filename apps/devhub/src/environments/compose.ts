@@ -6,7 +6,7 @@ import { parse } from "yaml";
 import { DevHubError, type Executor } from "@devhub/contracts";
 import type { Environment, Recipe } from "@devhub/contracts";
 import { privateDataNetwork, renderPrivateData, verifyPrivateDataFiles, writeDataClientFile } from "./data-services";
-import { routeHostname, routeOrigin, privateAddress } from "./service-origins";
+import { originTarget, originUrl, routeHostname, privateAddress } from "./service-origins";
 
 const CADDY_IMAGE = "caddy:2.11.9-alpine@sha256:0bbb055bda6793c999bde78b1b5ce3e89f829fb031af2cf50056ea1246559fee";
 const OWNER_LABEL = "com.devhub.feature";
@@ -181,7 +181,8 @@ function injectOrigins(model: Model, env: Environment, recipe: Recipe): void {
     if (!Object.hasOwn(model.services, name)) fail(`Origins name the unselected service ${name}`);
     const service = model.services[name]!;
     const origins: Record<string, string> = {};
-    for (const [key, label] of Object.entries(variables)) {
+    for (const [key, value] of Object.entries(variables)) {
+      const { label, path } = originTarget(value);
       const target = labeled.get(label);
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !target) fail("Origins require an environment variable and a named route");
       if (target && native.has(target) && recipe.hostAccess?.includes(name)) {
@@ -193,9 +194,9 @@ function injectOrigins(model: Model, env: Environment, recipe: Recipe): void {
         const existing = extra["devhub.host.local"];
         if (!object(extra) || (existing !== undefined && String(existing) !== bind)) fail(`Compose service ${name} conflicts with the generated native callback hostname`);
         service.extra_hosts = { ...extra, "devhub.host.local": [bind] };
-        origins[key] = `http://devhub.host.local:${port}`;
+        origins[key] = `http://devhub.host.local:${port}${path}`;
       } else {
-        origins[key] = routeOrigin(env, recipe, label);
+        origins[key] = originUrl(env, recipe, value);
       }
     }
     service.environment = { ...(service.environment ?? {}), ...origins };

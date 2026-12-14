@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DevHubError } from "@devhub/contracts";
 import type { Recipe } from "@devhub/contracts";
 import { validDataImage } from "./data-services";
+import { originTarget } from "./service-origins";
 
 type Fields = Record<string, unknown>;
 export const recipeId = /^[a-z][a-z0-9-]{0,47}$/;
@@ -137,9 +138,13 @@ export function parseRecipe(raw: unknown): Recipe {
     service(target);
     return fromRecord(variables, "service origins", (key, value) => {
       if (!variable.test(key) || reservedVariablePrefix.test(key) || ["PATH", "HOME", "XDG_RUNTIME_DIR"].includes(key)) recipeError("Invalid origin variable");
-      const label = hostLabel(value);
+      const text = string(value, "origin", /^[a-z][a-z0-9-]{0,21}(\/[A-Za-z0-9._~%-]*)*$/);
+      if (text.length > 256) recipeError("An origin path is limited to 256 characters");
+      const { label, path } = originTarget(text);
+      hostLabel(label);
+      if (path.split("/").some((part) => part === "." || part === "..")) recipeError("An origin path cannot contain . or .. segments");
       if (!routes.some((route) => route.host === label)) recipeError("Unknown route host in origins");
-      return label;
+      return text;
     });
   });
   const native = input.native === undefined ? undefined : array(input.native, "native", (item) => {

@@ -184,3 +184,13 @@ test("finds the bridge gateway of a docker0 link without carrier, which Bun leav
   expect(ipv4Addresses(output)).toEqual(["172.17.0.1"]);
   expect(ipv4Addresses("")).toEqual([]);
 });
+
+test("a native service receives an origin path after the mission route URL", async () => {
+  const f = fixture();
+  const env = f.environment("1");
+  const recipe: Recipe = { ...f.recipe, origins: { web: { API_URL: "api/api/v1" } } };
+  await f.native.reserve(env, recipe, []);
+  await f.native.start(env, recipe);
+  const [unit] = f.units.values();
+  expect(readFileSync(unit!.path, "utf8")).toContain(`"API_URL=${routeOrigin(env, recipe, "api")}/api/v1"`);
+});
