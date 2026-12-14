@@ -197,6 +197,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolve UI and diagnostic ports from Compose; return failure from diagnostics
   for missing or unhealthy services without creating the network.
 
+### Removed
+- The GitHub Pages site, its deployment workflow and the `docs:build` and
+  `docs:watch` scripts. The Markdown guides stay in `docs/`.
+
 ### Fixed
 - Use compatible Laravel and Symfony dependency pins so Composer can install new PHP projects.
 - The check of new PHP projects no longer fails on publishing rules: they are private

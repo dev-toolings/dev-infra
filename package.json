@@ -7,8 +7,6 @@
     "packages/*"
   ],
   "scripts": {
-    "docs:build": "tailwindcss -i ./docs/input.css -o ./docs/styles.css --minify",
-    "docs:watch": "tailwindcss -i ./docs/input.css -o ./docs/styles.css --watch",
     "typecheck": "tsc --noEmit -p apps/devhub/tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json",
     "test:backend": "bun test apps/devhub/src",
     "check:scaffolds": "bun run tools/check-scaffolds.ts",
@@ -17,8 +15,6 @@
     "web:build": "bun run --cwd apps/web build"
   },
   "devDependencies": {
-    "@tailwindcss/cli": "4.3.2",
-    "tailwindcss": "4.3.2",
     "typescript": "7.0.2"
   }
 }

@@ -1,9 +1,9 @@
 # <img src="apps/web/public/favicon.svg" width="32" height="32" alt=""> DevHub
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Bash](https://img.shields.io/badge/Shell-Bash-4EAA25?logo=gnubash&logoColor=white)
-[![Docs](https://img.shields.io/badge/docs-makfly.github.io%2Fdev--infra-blueviolet)](https://makfly.github.io/dev-infra/)
+[![CI](https://github.com/dev-toolings/dev-infra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dev-toolings/dev-infra/actions/workflows/ci.yml)
 
 **Run two branches alongside your local app, each with a separate preview and data.
 Share everyday Docker services across your other projects.**
@@ -17,8 +17,6 @@ DevHub is a Docker Compose development stack controlled by a single Bash CLI.
 Instead of defining database, cache, mail, search, and queue services in every
 project, you start them once with `devhub up` and connect any application through
 a shared Docker network.
-
-Full documentation: [makfly.github.io/dev-infra](https://makfly.github.io/dev-infra/)
 
 DevHub also includes a local project manager (Bun required): approved workspace
 roots, in-place project registration with presets, dependency-aware start/stop,
@@ -86,14 +84,6 @@ prove that a vulnerability has been corrected.
 - [Releasing](#releasing)
 - [Security](#security)
 - [License](#license)
-
-Documentation sources live in `docs/` and use Tailwind CSS. Rebuild the
-compiled stylesheet with:
-
-```bash
-bun install
-bun run docs:build
-```
 
 Built for teams and solo developers working on multiple web applications, APIs,
 or background workers that need common local infrastructure without per-project
@@ -250,6 +240,10 @@ devhub db create myapp  # create a PostgreSQL database + role
 | `devhub db list` | List PostgreSQL databases |
 | `devhub doctor` | Diagnostics: health, network, ports |
 | `devhub help` | Show help |
+| `devhub version` | Show the installed DevHub version |
+| `devhub setup [--install-deps]` | Check the project manager prerequisites |
+| `devhub presets` | List supported project presets |
+| `devhub versions` | Check pinned versions for end of life and CVEs (needs Go) |
 | `devhub root add\|list\|remove` | Approve workspace folders for the project manager |
 | `devhub new <stack> <name> --root <path>` | Create a project and start it |
 | `devhub import <path> [--apply]` | Run a Hono project in an isolated dev container |
@@ -360,7 +354,7 @@ RabbitMQ uses hostname `infra-rabbitmq`, node `rabbit@infra-rabbitmq` and the
 existing `/var/lib/rabbitmq` volume. Keep that identity when recreating a container;
 changing it can select an empty node directory. No temporary override is needed.
 
-All nine services use `json-file` logs with at most three files of 10 MiB each.
+All ten services use `json-file` logs with at most three files of 10 MiB each.
 Mailpit, Adminer and Dozzle are pinned to the versions and image digests observed
 on this host, without an upgrade. These settings apply on a later container
 recreation, not to containers already running.
@@ -441,4 +435,4 @@ data: do not remove them unless you want to delete local databases.
 
 ## License
 
-MIT
+[MIT](LICENSE)
