@@ -395,3 +395,19 @@ test("mounted files from caller-owned checkouts reach the service read-only", as
   const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
   expect(model.services.api.volumes[0]).toMatchObject({ read_only: true, bind: { create_host_path: false } });
 });
+
+test("keeps literal dollars and backslashes once, as Compose escapes the normalized model itself", async () => {
+  const f = fixture();
+  f.recipe.compose.vars = { HOSTS: "^(.+\\.localhost|core)$" };
+  f.model.services.api.environment = { HOSTS: "^(.+\\.localhost|core)$", PRICE: "5$" };
+  const run: Executor = async (argv) => {
+    const input = argv.indexOf("-f");
+    if (argv.includes("/dev/null") && input >= 0) return { code: 0, stdout: readFileSync(argv[input + 1]!, "utf8"), stderr: "" };
+    // Like docker compose config --format json: every literal dollar comes back as $$.
+    return { code: 0, stdout: JSON.stringify(f.model).replaceAll("$", () => "$$"), stderr: "" };
+  };
+  await renderCompose(run, f.recipe, f.env, f.output);
+  const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
+  expect(model.services.api.environment).toEqual({ HOSTS: "^(.+\\.localhost|core)$$", PRICE: "5$$" });
+  expect(readFileSync(join(f.output, "compose.vars"), "utf8")).toContain("HOSTS='^(.+\\.localhost|core)$'");
+});

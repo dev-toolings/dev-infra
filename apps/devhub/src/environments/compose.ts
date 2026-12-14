@@ -59,8 +59,10 @@ function composeRoot(recipe: Recipe, env: Environment): string {
   return realpathSync(repo!.path);
 }
 
+/** Compose reads a single-quoted env-file value literally, except for an escaped quote. */
 function escapeEnv(value: string): string {
-  return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+  if (value.endsWith("\\")) fail("Compose variable values cannot end with a backslash");
+  return `'${value.replaceAll("'", "\\'")}'`;
 }
 
 /** `kept` is set on the final model only: the source cannot ask for capabilities, only the hardened recipe gives them. */
@@ -398,7 +400,8 @@ export async function renderCompose(run: Executor, recipe: Recipe, env: Environm
       const override = join(temp, "env-files.yml");
       const reset = envFileServices.map((name) => `  ${JSON.stringify(name)}:\n    env_file: !reset []`).join("\n");
       writeFileSync(override, `x-devhub-env-files: !override ${JSON.stringify(envFiles)}\nservices:\n${reset}\n`, { mode: 0o600 });
-      model = await composeConfig(run, [...args, "-f", override], projectRoot, normalizeFlags);
+      // Compose escapes every literal dollar of the normalized model; escapeCompose adds it back once on write.
+      model = unescapeCompose(await composeConfig(run, [...args, "-f", override], projectRoot, normalizeFlags)) as Model;
       const references = model["x-devhub-env-files"];
       delete model["x-devhub-env-files"];
       for (const name of envFileServices) {
@@ -414,7 +417,7 @@ export async function renderCompose(run: Executor, recipe: Recipe, env: Environm
       }
     } finally { rmSync(temp, { recursive: true, force: true }); }
   } else {
-    model = await composeConfig(run, args, projectRoot, normalizeFlags);
+    model = unescapeCompose(await composeConfig(run, args, projectRoot, normalizeFlags)) as Model;
   }
   const selected = recipe.compose.services.length ? recipe.compose.services.filter((name) => !dataNames.includes(name)) : Object.entries(model.services)
     .filter(([, service]) => !Array.isArray(service.profiles) || service.profiles.length === 0 || service.profiles.some((profile: string) => recipe.compose.profiles.includes(profile)))
