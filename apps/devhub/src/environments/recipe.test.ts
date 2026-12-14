@@ -48,3 +48,12 @@ test("native recipes reject paths outside the checkout and never run on the hard
   expect(() => parseRecipe(base({ native: [{ ...service, cwd: "../other" }] }))).toThrow("checkout-relative");
   expect(() => parseRecipe(base({ native: [service], isolation: "hardened" }))).toThrow("Hardened isolation");
 });
+
+test("databaseUrlQuery needs private PostgreSQL and a plain query string", () => {
+  const base = { version: 1, repositories: { app: { path: "/srv/app", ref: "main" } }, isolation: "dedicated",
+    compose: { repository: "app", files: [{ repository: "app", path: "compose.yml" }], services: ["api"] } };
+  expect(parseRecipe({ ...base, data: { postgres: "postgres:16-alpine" }, databaseUrlQuery: "serverVersion=16" }).databaseUrlQuery).toBe("serverVersion=16");
+  expect(() => parseRecipe({ ...base, databaseUrlQuery: "serverVersion=16" })).toThrow("needs private PostgreSQL");
+  expect(() => parseRecipe({ ...base, data: { postgres: "postgres:16-alpine" }, databaseUrlQuery: "a=b#c" })).toThrow();
+  expect(parseRecipe({ ...base, data: { postgres: "postgres:16-alpine" } }).databaseUrlQuery).toBeUndefined();
+});

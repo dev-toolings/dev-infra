@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import { DevHubError, type Executor } from "@devhub/contracts";
 import type { Environment, Recipe } from "@devhub/contracts";
@@ -59,8 +59,10 @@ function composeRoot(recipe: Recipe, env: Environment): string {
   return realpathSync(repo!.path);
 }
 
+/** Compose reads a single-quoted env-file value literally, except for an escaped quote. */
 function escapeEnv(value: string): string {
-  return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+  if (value.endsWith("\\")) fail("Compose variable values cannot end with a backslash");
+  return `'${value.replaceAll("'", "\\'")}'`;
 }
 
 /** `kept` is set on the final model only: the source cannot ask for capabilities, only the hardened recipe gives them. */
@@ -339,7 +341,8 @@ export async function renderCompose(run: Executor, recipe: Recipe, env: Environm
 }> {
   if (!NAME.test(env.id) || !NAME.test(env.composeProject) || !NAME.test(env.slug)) fail("Environment Compose identity is invalid");
   if (!existsSync(directory)) mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const outDir = realpathSync(directory), projectRoot = composeRoot(recipe, env), roots = sourceRoots(env, outDir);
+  composeRoot(recipe, env); // The Compose repository must be attached.
+  const outDir = realpathSync(directory), roots = sourceRoots(env, outDir);
   if (recipe.compose.services.some((name) => !SERVICE.test(name)) || !recipe.compose.profiles.every((name) => SERVICE.test(name))) fail("Compose service or profile selection is invalid");
   const generated = recipe.generated ? [join(outDir, "source", "compose.yml")] : [];
   for (const file of generated) if (!lstatSync(file).isFile() || realpathSync(file) !== file) fail("The generated project Compose file is missing");
@@ -379,11 +382,13 @@ export async function renderCompose(run: Executor, recipe: Recipe, env: Environm
     return `${key}=${escapeEnv(value)}`;
   }).join("\n") + "\n";
   writeFileSync(varsPath, vars, { mode: 0o600 });
-  const args = ["docker", "compose", "--project-directory", projectRoot, "--env-file", varsPath, "-p", env.composeProject];
+  // Like plain `docker compose -f sub/compose.yml`, relative paths start from the first file's folder.
+  const projectDir = dirname(files[0]!);
+  const args = ["docker", "compose", "--project-directory", projectDir, "--env-file", varsPath, "-p", env.composeProject];
   for (const file of files) args.push("-f", file);
   for (const profile of recipe.compose.profiles) args.push("--profile", profile);
   // Some Compose releases still resolve service env files when interpolating the model.
-  const raw = await composeConfig(run, args, projectRoot, ["--no-env-resolution", "--no-interpolate", "--no-normalize", "--no-path-resolution", "--no-consistency"]);
+  const raw = await composeConfig(run, args, projectDir, ["--no-env-resolution", "--no-interpolate", "--no-normalize", "--no-path-resolution", "--no-consistency"]);
   const envFiles = Object.fromEntries(Object.entries(raw.services ?? {}).filter(([, service]) => service.env_file?.length)
     .map(([name, service]) => [name, [service.env_file].flat()]));
   const envFileServices = Object.keys(envFiles);
@@ -398,7 +403,8 @@ export async function renderCompose(run: Executor, recipe: Recipe, env: Environm
       const override = join(temp, "env-files.yml");
       const reset = envFileServices.map((name) => `  ${JSON.stringify(name)}:\n    env_file: !reset []`).join("\n");
       writeFileSync(override, `x-devhub-env-files: !override ${JSON.stringify(envFiles)}\nservices:\n${reset}\n`, { mode: 0o600 });
-      model = await composeConfig(run, [...args, "-f", override], projectRoot, normalizeFlags);
+      // Compose escapes every literal dollar of the normalized model; escapeCompose adds it back once on write.
+      model = unescapeCompose(await composeConfig(run, [...args, "-f", override], projectDir, normalizeFlags)) as Model;
       const references = model["x-devhub-env-files"];
       delete model["x-devhub-env-files"];
       for (const name of envFileServices) {
@@ -409,12 +415,12 @@ export async function renderCompose(run: Executor, recipe: Recipe, env: Environm
         service.env_file = entries.map((item) => {
           const entry = typeof item === "string" ? { path: item } : item;
           if (!object(entry) || typeof entry.path !== "string" || !entry.path) fail("Compose env_file entries must have a path");
-          return { ...entry, path: resolve(projectRoot, entry.path) };
+          return { ...entry, path: resolve(projectDir, entry.path) };
         });
       }
     } finally { rmSync(temp, { recursive: true, force: true }); }
   } else {
-    model = await composeConfig(run, args, projectRoot, normalizeFlags);
+    model = unescapeCompose(await composeConfig(run, args, projectDir, normalizeFlags)) as Model;
   }
   const selected = recipe.compose.services.length ? recipe.compose.services.filter((name) => !dataNames.includes(name)) : Object.entries(model.services)
     .filter(([, service]) => !Array.isArray(service.profiles) || service.profiles.length === 0 || service.profiles.some((profile: string) => recipe.compose.profiles.includes(profile)))

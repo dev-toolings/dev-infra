@@ -16,7 +16,7 @@ type ServiceDefinition = {
   capabilities?: string[];
   target: (major: number) => string;
   options: Record<string, unknown>;
-  links: (secret: string) => Record<string, string>;
+  links: (secret: string, query?: string) => Record<string, string>;
 };
 
 function healthcheck(command: string[]) {
@@ -31,8 +31,8 @@ const definitions: Record<DataService, ServiceDefinition> = {
       environment: { POSTGRES_USER: username, POSTGRES_DB: database },
       healthcheck: healthcheck(["CMD", "pg_isready", "-h", "127.0.0.1", "-U", username, "-d", database]),
     },
-    links: (secret) => {
-      const url = `postgresql://${username}:${secret}@postgres:5432/${database}`;
+    links: (secret, query) => {
+      const url = `postgresql://${username}:${secret}@postgres:5432/${database}${query ? `?${query}` : ""}`;
       return { DATABASE_URL: url, DB_URL: url };
     },
   },
@@ -147,7 +147,7 @@ export function renderPrivateData(recipe: Recipe, directory: string) {
     if (definition.password) files.push(file);
     const volume = `devhub-data-${name}`;
     volumes[volume] = {};
-    Object.assign(links, definition.links(secret));
+    Object.assign(links, definition.links(secret, recipe.databaseUrlQuery));
     services[name] = {
       image, restart: "unless-stopped", ...structuredClone(definition.options),
       networks: { [privateDataNetwork]: {} },

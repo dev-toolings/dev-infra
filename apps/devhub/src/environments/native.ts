@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { createServer, Socket } from "node:net";
@@ -18,7 +19,15 @@ const FEATURE_ID = /^ef-[a-f0-9]{32}$/;
 const ABSENT_UNIT = "LoadState=not-found";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 20);
 const validPort = (port: unknown): port is number => typeof port === "number" && Number.isInteger(port) && port > 1023 && port <= 65535;
-const interfaceAddresses = (name: string) => (networkInterfaces()[name] ?? []).filter(({ family }) => family === "IPv4").map(({ address }) => address);
+/** Reads the IPv4 addresses of `ip -4 -o addr show` output. */
+export const ipv4Addresses = (output: string): string[] => [...output.matchAll(/\binet (\d{1,3}(?:\.\d{1,3}){3})\//g)].map((match) => match[1]!);
+const interfaceAddresses = (name: string) => {
+  const listed = (networkInterfaces()[name] ?? []).filter(({ family }) => family === "IPv4").map(({ address }) => address);
+  if (listed.length) return listed;
+  // A bridge without an attached container has no carrier, and Bun then leaves it out of networkInterfaces().
+  const result = spawnSync("ip", ["-4", "-o", "addr", "show", "dev", name], { encoding: "utf8", timeout: 5_000 });
+  return result.status === 0 ? ipv4Addresses(result.stdout) : [];
+};
 
 function canonicalDirectory(path: string): string {
   try {

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DevHubError, type Action, type CatalogPort, type ExecResult, type Operation, type OperationClaim, type Project, type ProjectInput, type Root } from "@devhub/contracts";
+import { makeComposeFiles } from "./compose";
 import { Discovery } from "./index";
 
 const dirs: string[] = [];
@@ -271,4 +272,11 @@ test("an expired setup plan cannot be applied", async () => {
   catalog.updateRecord<{ plan: { createdAt: string } }>("discovery-plans", plan.id, (current) => ({ ...current!, plan: { ...current!.plan, createdAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString() } }));
   await expect(discovery.apply(plan.id)).rejects.toMatchObject({ code: "plan_expired" });
   expect(catalog.listProjects()).toHaveLength(0);
+});
+
+test("expands simple Makefile variables that name a Compose file in a subfolder", () => {
+  const make = "DOCKER_DIR := @docker\nLOCAL_DIR := $(DOCKER_DIR)/local\nCOMPOSE_CMD := docker compose -f $(LOCAL_DIR)/compose.dev.yaml\n"
+    + "COMPOSE_DEBUG := $(COMPOSE_CMD) -f $(LOCAL_DIR)/compose.dev.xdebug.yaml\nup:\n\t$(COMPOSE_CMD) up -d\n";
+  expect(makeComposeFiles(make)).toEqual([["@docker/local/compose.dev.yaml"], ["@docker/local/compose.dev.yaml", "@docker/local/compose.dev.xdebug.yaml"]]);
+  expect(makeComposeFiles("up:\n\tdocker compose -f $(shell pwd)/compose.yml up\n")).toEqual([]);
 });

@@ -17,6 +17,7 @@ import { inside, listRecipes, readRecipe, readRecipeFile, recipeError, recipeId 
 import { renderCompose, verifyComposePaths } from "./compose";
 import { prepareProject, projectRecipe, purgeProjectDatabase } from "./project";
 import { installFeatureTimer } from "./timer";
+import { removalBlockers } from "./worktree-changes";
 import type { CreateEnvironment, DestroyOptions, Environment, EnvironmentOperation, EnvironmentPlan, EnvironmentRepo, Observed, Recipe } from "@devhub/contracts";
 
 const registry = "feature_environments";
@@ -205,19 +206,24 @@ export class Environments {
     return this.options.catalog.getRecord<RecordEntry>(registry, id) ?? fail("Feature environment was not found", "not_found", 404);
   }
   private entries(): RecordEntry[] { return this.options.catalog.listRecords<RecordEntry>(registry); }
-  private present(entry: RecordEntry, scheduler: Scheduler = "unknown"): Environment {
-    return publicly(entry, this.options.serverReconciles ? "server" : scheduler);
+  private present(entry: RecordEntry, scheduler: Scheduler = this.options.serverReconciles ? "server" : "unknown"): Environment {
+    return publicly(entry, scheduler);
   }
+  /** The one-minute user timer stops idle features sooner than the server's 15-minute pass, so it wins when active. */
   private async scheduler(): Promise<Scheduler> {
-    if (this.options.serverReconciles) return "server";
     try {
       const probe = await this.run(["systemctl", "--user", "is-active", "devhub-feature-reconcile.timer"], { timeoutMs: 3000, maxOutputBytes: 1024 });
       if (probe.code === 0 && probe.stdout.trim() === "active") return "timer";
-      if (probe.code !== 0 && ["inactive", "failed"].includes(probe.stdout.trim())) return "inactive";
+      if (!this.options.serverReconciles && probe.code !== 0 && ["inactive", "failed"].includes(probe.stdout.trim())) return "inactive";
     } catch { /* Timer state is optional on hosts without systemd. */ }
-    return "unknown";
+    return this.options.serverReconciles ? "server" : "unknown";
   }
   list(): Environment[] { return this.entries().map((entry) => this.present(entry)); }
+  /** Like list, with the scheduler that will actually stop idle features. */
+  async listCurrent(): Promise<Environment[]> {
+    const scheduler = await this.scheduler();
+    return this.entries().map((entry) => this.present(entry, scheduler));
+  }
   private save(entry: RecordEntry): void { this.options.catalog.putRecord(registry, entry.id, JSON.parse(JSON.stringify(entry))); }
 
   private step(entry: RecordEntry, step: string): void {
@@ -230,7 +236,10 @@ export class Environments {
       const model = directory(this.model(entry), true);
       const path = join(model, "operations.log");
       const previous = existsSync(path) ? readFileSync(path, "utf8").slice(-96_000) : "";
-      writeFileSync(path, previous + `${now()} ${this.redact(entry, log).slice(0, 16_000)}\n`, { mode: 0o600 });
+      // The end of a long output holds the error: keep the tail, not the head.
+      const text = this.redact(entry, log);
+      const kept = text.length > 16_000 ? `[earlier output omitted]\n${text.slice(-16_000)}` : text;
+      writeFileSync(path, previous + `${now()} ${kept}\n`, { mode: 0o600 });
     } catch { /* The durable operation metadata remains available. */ }
   }
   private outputModel(entry: RecordEntry): OutputModel | undefined {
@@ -655,7 +664,11 @@ export class Environments {
     entry.resources = await this.docker.inspect(entry);
     this.save(entry);
     this.checkServices(entry, selection);
-    if (result.code !== 0) fail("Could not start the isolated Compose project", "compose_up");
+    if (result.code !== 0) {
+      const reason = this.redact(entry, result.stderr.trim().split("\n").at(-1) ?? "").slice(0, 400);
+      this.recordLog(entry, `compose up: ${result.stderr.slice(-4_000)}`);
+      fail(`Could not start the isolated Compose project${reason ? `: ${reason}` : ""}`, "compose_up");
+    }
   }
 
   private async launch(entry: RecordEntry, build: boolean, retryStep?: string): Promise<void> {
@@ -977,7 +990,8 @@ export class Environments {
     if (!await this.worktree(entry, repo)) return false;
     if (force) return true;
     const status = await this.gitRequired(repo.path, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored"], "Cannot verify worktree changes");
-    if (status || entry.recipe.localFiles.some((item) => item.repository === repo.name && existsSync(join(repo.path, item.target)))) {
+    const copies = entry.recipe.localFiles.filter((item) => item.repository === repo.name);
+    if (removalBlockers(status, repo.path, copies).length) {
       fail(`Worktree ${repo.name} has changed, untracked, ignored or local files. Preserve the files or explicitly use --force with --remove-worktrees.`, "dirty_worktree");
     }
     // gitRun deliberately ignores submodule changes. Prevent recursive deletion of submodule work.

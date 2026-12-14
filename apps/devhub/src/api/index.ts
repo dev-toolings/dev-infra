@@ -321,9 +321,10 @@ export function createApp(services: AppServices, options: ApiOptions): Hono<ApiE
     return body;
   };
   const envMap = (value: unknown) => value === undefined || (isRecord(value) && Object.keys(value).length <= 64 && Object.entries(value).every(([key, item]) => boundedString(key, 128) && boundedString(item, 512)));
-  app.get(`${PREFIX}/environments`, () => {
+  app.get(`${PREFIX}/environments`, async () => {
     const env = environmentService();
-    return env ? environmentJson(env.list()) : fail("environments_unavailable", "Feature environments are unavailable.", 503);
+    if (!env) return fail("environments_unavailable", "Feature environments are unavailable.", 503);
+    return environmentJson(env.listCurrent ? await env.listCurrent() : env.list());
   });
   app.post(`${PREFIX}/environments`, async (c) => {
     const env = environmentService();

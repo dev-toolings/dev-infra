@@ -6,7 +6,7 @@ import { parseDocument } from "yaml";
 export const COMPOSE_NAMES = ["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"];
 const FILE_LIMIT = 1024 * 1024;
 export const SERVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
-const PATH = /^[\p{L}\p{N}._/ -]+$/u;
+const PATH = /^[\p{L}\p{N}._/@ -]+$/u;
 const CONFIDENTIAL_INPUT = /(?:^|\/)\.env(?:\.|\/|$)/;
 
 export function within(path: string, root: string): boolean {
@@ -75,12 +75,29 @@ export function composeYaml(text: string): Record<string, unknown> {
   return value;
 }
 
-/** Read literal file flags only. Make variables and shell expansions require operator review. */
+/**
+ * Read Compose file flags from Makefile recipes and from simple variable assignments such as
+ * `COMPOSE := docker compose -f $(LOCAL_DIR)/compose.yaml`. Only plain `NAME := value` variables are
+ * expanded; anything else (functions, shell expansions) leaves the path unresolved and needs review.
+ */
 export function makeComposeFiles(text: string): string[][] {
   const groups: string[][] = [];
-  for (const line of text.replace(/\\\r?\n/g, " ").split(/\r?\n/)) {
-    if (!line.startsWith("\t")) continue;
-    const command = /^\s*[@+\-]*docker(?:\s+compose|\-compose)\s+([^;&|#]+)/.exec(line);
+  const lines = text.replace(/\\\r?\n/g, " ").split(/\r?\n/);
+  const variables = new Map<string, string>();
+  for (const line of lines) {
+    const assignment = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?::=|::=|\?=|=)\s*(.*)$/.exec(line);
+    if (assignment && !variables.has(assignment[1]!)) variables.set(assignment[1]!, assignment[2]!.trim());
+  }
+  const expand = (value: string) => {
+    for (let depth = 0; depth < 5 && /\$[({]/.test(value); depth++) {
+      value = value.replace(/\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]/g, (whole, name: string) => variables.get(name) ?? whole);
+    }
+    return value;
+  };
+  for (const line of lines) {
+    const assignment = /^[A-Za-z_][A-Za-z0-9_]*\s*(?::=|::=|\?=|=)\s*(.*)$/.exec(line);
+    if (!line.startsWith("\t") && !assignment) continue;
+    const command = /^\s*[@+\-]*docker(?:\s+compose|\-compose)\s+([^;&|#]+)/.exec(expand(assignment ? assignment[1]! : line));
     if (!command) continue;
     const files: string[] = [];
     for (const flag of command[1]!.matchAll(/(?:^|\s)(?:-f\s+|--file(?:\s+|=))(?:"([^"]+)"|'([^']+)'|(\S+))/g)) {

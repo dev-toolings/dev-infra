@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Catalog } from "../catalog";
@@ -394,4 +394,30 @@ test("mounted files from caller-owned checkouts reach the service read-only", as
   await renderCompose(f.run, f.recipe, f.env, f.output);
   const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
   expect(model.services.api.volumes[0]).toMatchObject({ read_only: true, bind: { create_host_path: false } });
+});
+
+test("keeps literal dollars and backslashes once, as Compose escapes the normalized model itself", async () => {
+  const f = fixture();
+  f.recipe.compose.vars = { HOSTS: "^(.+\\.localhost|core)$" };
+  f.model.services.api.environment = { HOSTS: "^(.+\\.localhost|core)$", PRICE: "5$" };
+  const run: Executor = async (argv) => {
+    const input = argv.indexOf("-f");
+    if (argv.includes("/dev/null") && input >= 0) return { code: 0, stdout: readFileSync(argv[input + 1]!, "utf8"), stderr: "" };
+    // Like docker compose config --format json: every literal dollar comes back as $$.
+    return { code: 0, stdout: JSON.stringify(f.model).replaceAll("$", () => "$$"), stderr: "" };
+  };
+  await renderCompose(run, f.recipe, f.env, f.output);
+  const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
+  expect(model.services.api.environment).toEqual({ HOSTS: "^(.+\\.localhost|core)$$", PRICE: "5$$" });
+  expect(readFileSync(join(f.output, "compose.vars"), "utf8")).toContain("HOSTS='^(.+\\.localhost|core)$'");
+});
+
+test("resolves relative paths from the folder of a Compose file kept in a subfolder", async () => {
+  const f = fixture();
+  mkdirSync(join(f.repo, "ops", "local"), { recursive: true });
+  writeFileSync(join(f.repo, "ops", "local", "compose.yml"), "services:\n  api:\n    build: ../../app\n");
+  f.recipe.compose.files = [{ repository: "app", path: "ops/local/compose.yml" }];
+  await renderCompose(f.run, f.recipe, f.env, f.output);
+  const config = f.commands.find((argv) => argv.includes("--env-file") && !argv.includes("/dev/null"))!;
+  expect(config[config.indexOf("--project-directory") + 1]).toBe(join(realpathSync(f.repo), "ops", "local"));
 });
