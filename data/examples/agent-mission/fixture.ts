@@ -29,7 +29,7 @@ async function checkData() {
     const queueRequest = (url: string, method: string, body?: unknown) => fetch(url, { method, headers: {
       Authorization: "Basic " + auth, "Content-Type": "application/json",
     }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(5000) });
-    assert.ok((await queueRequest(messages(own), "PUT", { durable: false, auto_delete: false, arguments: {} })).ok);
+    assert.ok((await queueRequest(messages(own), "PUT", { durable: true, auto_delete: false, arguments: {} })).ok);
     if (other) assert.equal((await queueRequest(messages(other), "GET")).status, 404);
     const published = await queueRequest("http://rabbitmq:15672/api/exchanges/%2F/amq.default/publish", "POST",
       { properties: {}, routing_key: own, payload: own, payload_encoding: "string" });

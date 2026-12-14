@@ -202,6 +202,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs:watch` scripts. The Markdown guides stay in `docs/`.
 
 ### Fixed
+- The agent mission fixture declares a durable queue. RabbitMQ 4.4 refuses
+  transient non-exclusive queues by default, so its isolation test always failed.
 - A `hardened` service that mounts a worktree read-only now runs as the host user.
   As root without capabilities it could not read the 0700 worktree, so the
   first step of a mission failed with `CouldntReadCurrentDirectory`.
