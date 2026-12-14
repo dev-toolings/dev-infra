@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A recipe `origins` value can append a path to the route URL, for example
+  `"MERCURE_PUBLIC_URL": "mercure/.well-known/mercure"`, so a service gets a
+  full per-mission URL such as a Mercure hub.
 - Optional recipe field `databaseUrlQuery` appended to the private PostgreSQL
   `DATABASE_URL` and `DB_URL`, for example `serverVersion=16` for Doctrine.
 - Attach a caller-owned Git worktree with `devhub env attach --here --mission ID`.

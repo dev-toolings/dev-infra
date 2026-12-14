@@ -8,7 +8,7 @@ import { DevHubError, type Component, type Environment, type Executor, type Nati
 import { Runtime } from "../runtime";
 import { hostExecutor } from "./docker";
 import { inside, recipeError } from "./recipe";
-import { privateAddress, routeOrigin } from "./service-origins";
+import { originTarget, originUrl, privateAddress } from "./service-origins";
 
 const LOOPBACK = "127.0.0.1";
 const BIND_VARIABLE = "DEVHUB_NATIVE_BIND";
@@ -61,7 +61,7 @@ function callbackTargets(recipe: Recipe): Set<string> {
   const targets = new Set<string>();
   for (const client of recipe.hostAccess ?? []) {
     if (native.has(client)) continue;
-    for (const label of Object.values(recipe.origins?.[client] ?? {})) {
+    for (const { label } of Object.values(recipe.origins?.[client] ?? {}).map(originTarget)) {
       const services = new Set(recipe.routes.filter((route) => route.host === label).map(({ service }) => service));
       const target = [...services].find((service) => native.has(service));
       if (!target) continue;
@@ -209,7 +209,7 @@ export class MissionNative {
     if (variable === BIND_VARIABLE || Object.hasOwn(origins, variable) || Object.hasOwn(origins, BIND_VARIABLE)) {
       recipeError("Native origin, bind and port variables must use distinct names");
     }
-    const substitutions = Object.entries(origins).map(([name, label]) => `${name}=${routeOrigin(env, recipe, label)}`);
+    const substitutions = Object.entries(origins).map(([name, value]) => `${name}=${originUrl(env, recipe, value)}`);
     const [command, ...args] = item.argv;
     component.argv = [ENV, "--", `${BIND_VARIABLE}=${host}`, `${variable}=${port}`, ...substitutions, executable(command!, cwd, root),
       ...args.map((arg) => arg.replaceAll("{devhub.bind}", host).replaceAll("{devhub.port}", String(port)))];

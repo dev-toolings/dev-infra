@@ -363,8 +363,11 @@ services. [Exercise it on an authorized host](mission-acceptance.md).
   name looks like `api-login-1a2b3c4d.localhost`. Start the proxy profile for
   named hosts. Distinct host labels can serve the same path. Use
   `"origins": {"web": {"API_ORIGIN": "api"}}` to pass the generated browser
-  origin into the web service. Inside Compose, use service DNS for internal
-  calls. See [native callbacks](native-missions.md) for a host process.
+  origin into the web service. Add a path after the label when the service
+  needs a full URL: `"MERCURE_PUBLIC_URL": "mercure/.well-known/mercure"` gives
+  `http://mercure-login-1a2b3c4d.localhost/.well-known/mercure`. A path uses
+  letters, digits and `. _ ~ % -` between slashes, without `.` or `..`
+  segments. Inside Compose, use service DNS for internal calls. See [native callbacks](native-missions.md) for a host process.
 - `resources.cpus` and `memoryMiB` supply missing per-service limits.
   Explicit Compose caps are retained. The lower limit wins if a model supplies
   two. `resources.pids` defaults to 512. The optional

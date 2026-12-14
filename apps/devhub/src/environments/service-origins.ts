@@ -26,3 +26,15 @@ export function routeOrigin(env: Pick<Environment, "slug" | "id">, recipe: Recip
   const port = featureProxyPort();
   return `http://${routeHostname(env, recipe, label)}${port === 80 ? "" : `:${port}`}`;
 }
+
+/** Splits an `origins` value: a route host label, optionally followed by a path (`mercure/.well-known/mercure`). */
+export function originTarget(value: string): { label: string; path: string } {
+  const slash = value.indexOf("/");
+  return slash < 0 ? { label: value, path: "" } : { label: value.slice(0, slash), path: value.slice(slash) };
+}
+
+/** The URL an `origins` value gives a service: the route origin, then the optional path. */
+export function originUrl(env: Pick<Environment, "slug" | "id">, recipe: Recipe, value: string): string {
+  const { label, path } = originTarget(value);
+  return routeOrigin(env, recipe, label) + path;
+}

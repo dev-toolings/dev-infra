@@ -421,3 +421,21 @@ test("resolves relative paths from the folder of a Compose file kept in a subfol
   const config = f.commands.find((argv) => argv.includes("--env-file") && !argv.includes("/dev/null"))!;
   expect(config[config.indexOf("--project-directory") + 1]).toBe(join(realpathSync(f.repo), "ops", "local"));
 });
+
+test("an origin path is appended to the route URL and to a native callback URL", async () => {
+  const f = fixture();
+  f.recipe.isolation = "dedicated";
+  f.recipe.native = [{ service: "web", repository: "app", argv: ["web"] }];
+  f.recipe.routes = [{ host: "web", path: "/", service: "web", port: 8080 }, { host: "api", path: "/", service: "api", port: 8081 }];
+  f.recipe.origins = { api: { HUB_URL: "api/.well-known/mercure", WEB_URL: "web/app/" } };
+  f.recipe.hostAccess = ["api"];
+  f.recipe.internet = ["api"];
+  f.env.nativePorts = { web: 14405 };
+  f.env.nativeBinds = { web: "172.17.0.1" };
+  await renderCompose(f.run, f.recipe, f.env, f.output);
+  const model = JSON.parse(readFileSync(join(f.output, "compose.json"), "utf8"));
+  expect(model.services.api.environment).toMatchObject({
+    HUB_URL: `${routeOrigin(f.env, f.recipe, "api")}/.well-known/mercure`,
+    WEB_URL: "http://devhub.host.local:14405/app/",
+  });
+});
