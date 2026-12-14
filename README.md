@@ -1,6 +1,6 @@
 # <img src="apps/web/public/favicon.svg" width="32" height="32" alt=""> DevHub
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Bash](https://img.shields.io/badge/Shell-Bash-4EAA25?logo=gnubash&logoColor=white)
 [![CI](https://github.com/dev-toolings/dev-infra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dev-toolings/dev-infra/actions/workflows/ci.yml)
@@ -435,4 +435,4 @@ data: do not remove them unless you want to delete local databases.
 
 ## License
 
-MIT
+[MIT](LICENSE)
