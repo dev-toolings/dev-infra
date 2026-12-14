@@ -168,6 +168,8 @@ export interface EnvironmentsPort {
   locate?(selector: { project?: string; mission?: string; here?: string }): Promise<Environment>;
   adopt?(project: string, options: { apply: boolean; corrections?: string }): Promise<AdoptionPreview>;
   list(): Environment[];
+  /** Optional: list with the scheduler probed once. Older hosts only offer list(). */
+  listCurrent?(): Promise<Environment[]>;
   status(id: string): Promise<Environment>;
   start(id: string, build?: boolean, retryStep?: string): Promise<Environment>;
   stop(id: string): Promise<Environment>;

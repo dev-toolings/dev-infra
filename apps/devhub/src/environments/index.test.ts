@@ -355,6 +355,10 @@ test("idle eligibility uses the configured interval, polling leaves it unchanged
     const server = new Environments({ catalog: f.catalog, stateDir: f.stateDir, infraDir: join(f.stateDir, "..", "infra"),
       run: async () => { throw new Error("no timer lookup from the server"); }, serverReconciles: true });
     expect(server.list()[0]?.idle).toEqual({ eligibleAt, scheduler: "server" });
+    expect((await server.listCurrent())[0]?.idle).toEqual({ eligibleAt, scheduler: "server" });
+    const withTimer = new Environments({ catalog: f.catalog, stateDir: f.stateDir, infraDir: join(f.stateDir, "..", "infra"),
+      run: async () => ({ code: 0, stdout: "active\n", stderr: "" }), serverReconciles: true });
+    expect((await withTimer.listCurrent())[0]?.idle).toEqual({ eligibleAt, scheduler: "timer" });
     expect((await server.reconcile(Date.parse(eligibleAt) - 1))[0]?.desired).toBe("running");
     await featureLock(join(f.stateDir, "feature-locks"), id, async () => {
       expect((await server.reconcile(Date.parse(eligibleAt)))[0]?.desired).toBe("running");

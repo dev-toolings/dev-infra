@@ -206,19 +206,24 @@ export class Environments {
     return this.options.catalog.getRecord<RecordEntry>(registry, id) ?? fail("Feature environment was not found", "not_found", 404);
   }
   private entries(): RecordEntry[] { return this.options.catalog.listRecords<RecordEntry>(registry); }
-  private present(entry: RecordEntry, scheduler: Scheduler = "unknown"): Environment {
-    return publicly(entry, this.options.serverReconciles ? "server" : scheduler);
+  private present(entry: RecordEntry, scheduler: Scheduler = this.options.serverReconciles ? "server" : "unknown"): Environment {
+    return publicly(entry, scheduler);
   }
+  /** The one-minute user timer stops idle features sooner than the server's 15-minute pass, so it wins when active. */
   private async scheduler(): Promise<Scheduler> {
-    if (this.options.serverReconciles) return "server";
     try {
       const probe = await this.run(["systemctl", "--user", "is-active", "devhub-feature-reconcile.timer"], { timeoutMs: 3000, maxOutputBytes: 1024 });
       if (probe.code === 0 && probe.stdout.trim() === "active") return "timer";
-      if (probe.code !== 0 && ["inactive", "failed"].includes(probe.stdout.trim())) return "inactive";
+      if (!this.options.serverReconciles && probe.code !== 0 && ["inactive", "failed"].includes(probe.stdout.trim())) return "inactive";
     } catch { /* Timer state is optional on hosts without systemd. */ }
-    return "unknown";
+    return this.options.serverReconciles ? "server" : "unknown";
   }
   list(): Environment[] { return this.entries().map((entry) => this.present(entry)); }
+  /** Like list, with the scheduler that will actually stop idle features. */
+  async listCurrent(): Promise<Environment[]> {
+    const scheduler = await this.scheduler();
+    return this.entries().map((entry) => this.present(entry, scheduler));
+  }
   private save(entry: RecordEntry): void { this.options.catalog.putRecord(registry, entry.id, JSON.parse(JSON.stringify(entry))); }
 
   private step(entry: RecordEntry, step: string): void {
