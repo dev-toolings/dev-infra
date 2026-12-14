@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import type { Environment, Executor, Recipe } from "@devhub/contracts";
 import { emptyResources } from "./docker";
 import { featureLock } from "./lock";
-import { MissionNative } from "./native";
+import { ipv4Addresses, MissionNative } from "./native";
 import { parseRecipe } from "./recipe";
 import { routeOrigin } from "./service-origins";
 
@@ -177,4 +177,10 @@ test("refuses a checkout-escaping executable or a unit claimed by another owner"
   await expect(f.native.destroy(env, f.recipe)).rejects.toMatchObject({ code: "runtime_ownership" });
   expect(f.calls.some((argv) => argv[2] === "stop" || argv[2] === "disable")).toBe(false);
   expect(unit!.active).toBe(true);
+});
+
+test("finds the bridge gateway of a docker0 link without carrier, which Bun leaves out of networkInterfaces", () => {
+  const output = "4: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\\       valid_lft forever preferred_lft forever\n";
+  expect(ipv4Addresses(output)).toEqual(["172.17.0.1"]);
+  expect(ipv4Addresses("")).toEqual([]);
 });
