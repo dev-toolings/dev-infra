@@ -231,7 +231,10 @@ export class Environments {
       const model = directory(this.model(entry), true);
       const path = join(model, "operations.log");
       const previous = existsSync(path) ? readFileSync(path, "utf8").slice(-96_000) : "";
-      writeFileSync(path, previous + `${now()} ${this.redact(entry, log).slice(0, 16_000)}\n`, { mode: 0o600 });
+      // The end of a long output holds the error: keep the tail, not the head.
+      const text = this.redact(entry, log);
+      const kept = text.length > 16_000 ? `[earlier output omitted]\n${text.slice(-16_000)}` : text;
+      writeFileSync(path, previous + `${now()} ${kept}\n`, { mode: 0o600 });
     } catch { /* The durable operation metadata remains available. */ }
   }
   private outputModel(entry: RecordEntry): OutputModel | undefined {
@@ -656,7 +659,11 @@ export class Environments {
     entry.resources = await this.docker.inspect(entry);
     this.save(entry);
     this.checkServices(entry, selection);
-    if (result.code !== 0) fail("Could not start the isolated Compose project", "compose_up");
+    if (result.code !== 0) {
+      const reason = this.redact(entry, result.stderr.trim().split("\n").at(-1) ?? "").slice(0, 400);
+      this.recordLog(entry, `compose up: ${result.stderr.slice(-4_000)}`);
+      fail(`Could not start the isolated Compose project${reason ? `: ${reason}` : ""}`, "compose_up");
+    }
   }
 
   private async launch(entry: RecordEntry, build: boolean, retryStep?: string): Promise<void> {

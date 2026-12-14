@@ -376,3 +376,33 @@ test("unknown timer state never promises a stop and the default eligibility is 2
     expect((await f.environments.status(id)).idle).toEqual({ scheduler: "unknown", eligibleAt: "2026-01-02T00:00:00.000Z" });
   } finally { f.close(); }
 });
+
+test("a failed Compose start keeps its last error line in the message and the operation log", async () => {
+  const f = fixture(async (argv) => {
+    const [command, action] = argv.slice(4);
+    if (command === "info") return { code: 0, stdout: f.stateDir, stderr: "" };
+    if (command === "compose" && argv.includes("up")) return { code: 1, stdout: "", stderr: "Container started\ncontainer demo-runner-1 has no healthcheck configured\n" };
+    if (command === "ps") return { code: 0, stdout: "runner\n", stderr: "" };
+    if (command === "container" && action === "inspect") return { code: 0, stdout: ["runner", "/runner", "runner", "running", "", "sha256:image", id, composeProject].join("\t"), stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  }, { configuration: serviceInventory(["runner"]) });
+  const min = process.env.DEVHUB_FEATURE_MIN_FREE_MIB;
+  try {
+    process.env.DEVHUB_FEATURE_MIN_FREE_MIB = "1";
+    mkdirSync(f.entry.worktreeRoot);
+    const model = join(f.stateDir, "feature-environments", id);
+    mkdirSync(model, { recursive: true });
+    writeFileSync(join(model, "compose.json"), JSON.stringify({ services: { runner: {} } }));
+    writeFileSync(join(model, "compose.paths.json"), JSON.stringify({ secretFiles: [] }));
+    f.entry.recipe.bootstrapServices = ["runner"];
+    f.catalog.putRecord("feature_environments", id, f.entry);
+    const result = await f.environments.start(id);
+    expect(result.operation?.error).toMatchObject({ code: "compose_up" });
+    expect(result.operation?.error?.message).toContain("has no healthcheck configured");
+    expect(readFileSync(join(model, "operations.log"), "utf8")).toContain("container demo-runner-1 has no healthcheck configured");
+  } finally {
+    if (min === undefined) delete process.env.DEVHUB_FEATURE_MIN_FREE_MIB;
+    else process.env.DEVHUB_FEATURE_MIN_FREE_MIB = min;
+    f.close();
+  }
+});
