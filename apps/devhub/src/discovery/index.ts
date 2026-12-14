@@ -346,7 +346,7 @@ export class Discovery implements DiscoveryPort {
     if (portLinks.some((link) => link.status === "needs_confirmation")) warnings.push("Some Compose port links need confirmation");
     return {
       path: dir, name: basename(dir), git, stacks: [...stacks], makeTargets: [...makeTargets], components,
-      composeFiles: components.flatMap((component) => component.compose?.files.map((file) => relative(dir, resolve(component.cwd, file))) ?? []),
+      composeFiles: [...new Set(components.flatMap((component) => component.compose?.files.map((file) => relative(dir, resolve(component.cwd, file))) ?? []))],
       warnings: [...new Set(warnings)], evidence: [...new Set(evidence)], portLinks,
     };
   }
