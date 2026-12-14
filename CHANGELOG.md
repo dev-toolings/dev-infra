@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Optional recipe field `databaseUrlQuery` appended to the private PostgreSQL
+  `DATABASE_URL` and `DB_URL`, for example `serverVersion=16` for Doctrine.
 - Attach a caller-owned Git worktree with `devhub env attach --here --mission ID`.
   Resume work with `env handoff`, choose a resource profile, start a named
   branch or combine pinned commits in a separate integration worktree.
@@ -202,6 +204,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs:watch` scripts. The Markdown guides stay in `docs/`.
 
 ### Fixed
+- Native callbacks find the Docker bridge gateway while docker0 has no carrier.
+- A literal `$` or `\` in a Compose file or a recipe variable reaches the container
+  unchanged instead of doubled.
+- Compose files kept in a subfolder resolve their relative paths from their own folder.
+- `env destroy --remove-worktrees` no longer refuses a worktree that only holds
+  unchanged recipe local files.
+- Discovery follows simple Makefile variables to Compose files in subfolders.
+- A failed launch shows Compose's last error line, and long step logs keep their end.
+- The panel shows the one-minute idle timer when it is active.
 - The agent mission fixture declares a durable queue. RabbitMQ 4.4 refuses
   transient non-exclusive queues by default, so its isolation test always failed.
 - A `hardened` service that mounts a worktree read-only now runs as the host user.

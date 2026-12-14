@@ -410,3 +410,34 @@ test("a failed Compose start keeps its last error line in the message and the op
     f.close();
   }
 });
+
+test("resume retries a create that failed while starting its services", async () => {
+  let ups = 0;
+  const f = fixture(async (argv) => {
+    const [command, action] = argv.slice(4);
+    if (command === "info") return { code: 0, stdout: f.stateDir, stderr: "" };
+    if (command === "compose" && argv.includes("up")) ups++;
+    if (command === "ps") return { code: 0, stdout: "runner\n", stderr: "" };
+    if (command === "container" && action === "inspect") return { code: 0, stdout: ["runner", "/runner", "runner", "running", "", "sha256:image", id, composeProject].join("\t"), stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  }, { configuration: serviceInventory(["runner"]), observed: "error",
+    operation: { id: "failed-create", action: "create", state: "failed", step: "bootstrap-services", startedAt: activeAt, updatedAt: activeAt,
+      error: { code: "compose_up", message: "Could not start the isolated Compose project" } } });
+  const min = process.env.DEVHUB_FEATURE_MIN_FREE_MIB;
+  try {
+    process.env.DEVHUB_FEATURE_MIN_FREE_MIB = "1";
+    mkdirSync(f.entry.worktreeRoot);
+    const model = join(f.stateDir, "feature-environments", id);
+    mkdirSync(model, { recursive: true });
+    writeFileSync(join(model, "compose.json"), JSON.stringify({ services: { runner: {} } }));
+    writeFileSync(join(model, "compose.paths.json"), JSON.stringify({ secretFiles: [] }));
+    const result = await f.environments.resume(id);
+    expect(ups).toBeGreaterThan(0);
+    expect(result.operation?.id).not.toBe("failed-create");
+    expect(result.observed).toBe("ready");
+  } finally {
+    if (min === undefined) delete process.env.DEVHUB_FEATURE_MIN_FREE_MIB;
+    else process.env.DEVHUB_FEATURE_MIN_FREE_MIB = min;
+    f.close();
+  }
+});
