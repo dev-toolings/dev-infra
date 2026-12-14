@@ -17,7 +17,7 @@ import { inside, listRecipes, readRecipe, readRecipeFile, recipeError, recipeId 
 import { renderCompose, verifyComposePaths } from "./compose";
 import { prepareProject, projectRecipe, purgeProjectDatabase } from "./project";
 import { installFeatureTimer } from "./timer";
-import { removalBlockers } from "./worktree-changes";
+import { removalBlockers, unchangedCopies } from "./worktree-changes";
 import type { CreateEnvironment, DestroyOptions, Environment, EnvironmentOperation, EnvironmentPlan, EnvironmentRepo, Observed, Recipe } from "@devhub/contracts";
 
 const registry = "feature_environments";
@@ -965,6 +965,11 @@ export class Environments {
         this.step(entry, "remove-worktree:" + repo.name);
         await this.lock(await this.repoLockKey(repo), async () => {
           if (await this.checkRemoval(entry, repo, flags.force)) {
+            // Git refuses untracked files without --force: drop the verified, unchanged recipe copies first.
+            if (!flags.force) {
+              const copies = entry.recipe.localFiles.filter((item) => item.repository === repo.name);
+              for (const target of unchangedCopies(repo.path, copies)) unlinkSync(join(repo.path, target));
+            }
             await this.gitRequired(repo.source, ["worktree", "remove", ...(flags.force ? ["--force"] : []), "--", repo.path], "Git refused to remove the verified worktree");
           }
           repo.removed = true;

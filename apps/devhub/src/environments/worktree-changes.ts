@@ -9,15 +9,18 @@ type Copy = { target: string; source: string };
  * an edited copy, or one whose source is gone, still blocks.
  */
 export function removalBlockers(status: string, worktree: string, copies: Copy[]): string[] {
-  const sources = new Map(copies.map((copy) => [copy.target, copy.source]));
-  const unchanged = (target: string) => {
-    const source = sources.get(target);
-    if (!source) return false;
-    try { return readFileSync(join(worktree, target)).equals(readFileSync(source)); } catch { return false; }
-  };
+  const same = new Set(unchangedCopies(worktree, copies));
+  const unchanged = (target: string) => same.has(target);
   const blockers = status.split("\n").filter(Boolean).filter((line) => !(/^(\?\?|!!) /.test(line) && unchanged(line.slice(3))));
   for (const { target } of copies) {
     if (existsSync(join(worktree, target)) && !unchanged(target) && !blockers.some((line) => line.slice(3) === target)) blockers.push(`local ${target}`);
   }
   return blockers;
+}
+
+/** Targets of recipe local files that still match their source byte for byte. */
+export function unchangedCopies(worktree: string, copies: Copy[]): string[] {
+  return copies.filter(({ target, source }) => {
+    try { return readFileSync(join(worktree, target)).equals(readFileSync(source)); } catch { return false; }
+  }).map(({ target }) => target);
 }
