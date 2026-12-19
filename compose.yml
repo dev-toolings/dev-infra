@@ -7,7 +7,9 @@ x-logging: &shared-logging
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: devhub-postgres:17-pgvector-1.0.0
+    build: ./data/postgres
+    pull_policy: never
     container_name: infra-postgres
     profiles: [core]
     restart: unless-stopped

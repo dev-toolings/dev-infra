@@ -30,7 +30,7 @@ function fixture({ installCode = 0, missingTool = "" } = {}) {
   } as unknown as ImportPort;
   const operations = { submit: () => ({ state: "queued" }), execute: async () => ({ state: "succeeded" }) } as unknown as OperationsPort;
   const services: SharedServicesPort = {
-    ensure: async (id, version) => ({ container: version === "17" ? `infra-${id}-17` : `infra-${id}`, port: 5432, hostPort: 15432, ...(version === "17" ? { admin: "devhub" } : {}) }),
+    ensure: async (id, version) => ({ container: version === "16" ? `infra-${id}-16` : `infra-${id}`, port: 5432, hostPort: 15432, ...(version === "16" ? { admin: "devhub" } : {}) }),
     containerEnv: async () => "secret",
   };
   const run: Executor = async (argv) => {
@@ -139,30 +139,30 @@ test("native mode refuses a stack whose tools are missing, before anything is cr
 
 test("the plan offers each service in its catalog versions and defaults to the shared one", async () => {
   const { creator } = fixture();
-  const plan = await creator.plan(input({ services: ["postgres", "redis"], versions: { postgres: "17" } }));
+  const plan = await creator.plan(input({ services: ["postgres", "redis"] }));
   expect(plan.input.versions).toEqual({ postgres: "17", redis: "7" });
   await expect(creator.plan(input({ services: ["postgres"], versions: { postgres: "9" } }))).rejects.toThrow("Unknown version of PostgreSQL: 9");
 });
 
 test("a native project reaches another Postgres version on its instance, and MySQL gets a private database", async () => {
   const { root, commands, creator } = fixture();
-  await creator.apply(await creator.plan(input({ mode: "native", services: ["postgres", "mysql"], versions: { postgres: "17" } })), false);
+  await creator.apply(await creator.plan(input({ mode: "native", services: ["postgres", "mysql"], versions: { postgres: "16" } })), false);
   const env = readFileSync(join(root, "shop", ".env"), "utf8");
   expect(env).toMatch(/^DATABASE_URL=postgres:\/\/dh_shop:[a-f0-9]+@127\.0\.0\.1:15432\/dh_shop$/m);
   expect(env).toMatch(/^MYSQL_URL=mysql:\/\/dh_shop:[a-f0-9]+@127\.0\.0\.1:15432\/dh_shop$/m);
-  expect(commands.find((argv) => argv.includes("provision"))?.slice(-2)).toEqual(["infra-postgres-17", "devhub"]);
+  expect(commands.find((argv) => argv.includes("provision"))?.slice(-2)).toEqual(["infra-postgres-16", "devhub"]);
   expect(commands.find((argv) => argv.some((item) => item.endsWith("provision-mysql-db.sh")))?.slice(2, 4)).toEqual(["infra-mysql", "dh_shop"]);
 });
 
 test("a Docker project joins the containers of its versions", async () => {
   const { creator, prepared } = fixture();
-  await creator.apply(await creator.plan(input({ services: ["postgres", "rabbitmq"], versions: { postgres: "17" } })), false);
+  await creator.apply(await creator.plan(input({ services: ["postgres", "rabbitmq"], versions: { postgres: "16" } })), false);
   const plan = prepared[0]!;
-  expect(plan.infra).toEqual(["infra-postgres-17", "infra-rabbitmq"]);
-  expect(plan.databaseHost).toBe("infra-postgres-17");
+  expect(plan.infra).toEqual(["infra-postgres-16", "infra-rabbitmq"]);
+  expect(plan.databaseHost).toBe("infra-postgres-16");
   expect(plan.databaseAdmin).toBe("devhub");
   expect(plan.linkedEnv?.RABBITMQ_URL).toBe("amqp://secret:secret@infra-rabbitmq:5432/%2F");
-  expect(plan.project.components[0]?.compose?.managed?.infra).toEqual(["infra-postgres-17", "infra-rabbitmq"]);
+  expect(plan.project.components[0]?.compose?.managed?.infra).toEqual(["infra-postgres-16", "infra-rabbitmq"]);
 });
 
 test("two long project names keep separate MySQL databases within the name limit", async () => {

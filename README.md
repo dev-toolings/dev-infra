@@ -100,7 +100,7 @@ duplication.
 
 | Service | Container | Port(s) | UI | Profile |
 |---|---|---|---|---|
-| PostgreSQL 17 | `infra-postgres` | `5432` | - | core |
+| PostgreSQL 17 with pgvector | `infra-postgres` | `5432` | - | core |
 | MySQL 8 | `infra-mysql` | `3306` | - | core |
 | MariaDB 12 | `infra-mariadb` | `3307` | - | core |
 | Redis 7 | `infra-redis` | `6379` | - | core |
@@ -111,9 +111,16 @@ duplication.
 | RabbitMQ 4 | `infra-rabbitmq` | `5672` / `15672` | [localhost:15672](http://localhost:15672) | async |
 | Caddy 2 | `infra-caddy` | `80` (host network, loopback only) | `http://<project>.localhost` | proxy |
 
-A project can ask for another version of a service. It gets its own instance, created on
-demand and shared by the projects on that version: `infra-postgres-17`, with its own volume
-and a free loopback port. `devhub up`, `down` and `ps` include these instances.
+The [shared PostgreSQL image](data/postgres/Dockerfile) builds pgvector against the same
+Alpine server version. Run `docker compose --profile core build postgres` when updating
+the image. Replacing the container keeps its existing PostgreSQL 17 volume and briefly
+disconnects clients. An administrator enables `CREATE EXTENSION IF NOT EXISTS vector`
+only in databases that need it.
+
+Projects requesting another version share a separate instance such as `infra-postgres-16`,
+with its own volume and a free loopback port. Existing registrations for
+`infra-postgres-17` keep their original instance. New PostgreSQL 17 projects use
+`infra-postgres`. `devhub up`, `down` and `ps` include these instances.
 
 ## Profiles
 

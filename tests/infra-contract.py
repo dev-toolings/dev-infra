@@ -62,6 +62,10 @@ for profile in ("core", "async", "core,async"):
         assert current["logging"] == {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}, name
     if profile == "core,async":
         assert set(after["services"]) == expected
+        postgres = after["services"]["postgres"]
+        assert postgres["image"].startswith("devhub-postgres:17-pgvector-")
+        assert postgres["build"]["context"] == os.path.join(os.getcwd(), "data", "postgres")
+        assert postgres["pull_policy"] == "never"
         assert after["services"]["rabbitmq"]["environment"]["RABBITMQ_NODENAME"] == "rabbit@infra-rabbitmq"
         assert after["services"]["redis"]["command"][-2:] == ["--aclfile", ""]
         for name in ("mailpit", "adminer", "dozzle"):
