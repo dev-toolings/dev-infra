@@ -56,8 +56,8 @@
   },
   "lines": {
     "node": {
-      "24": "node:24.22.3-bookworm-slim",
-      "26": "node:26.13.1-bookworm-slim"
+      "24": "node:24.24.0-bookworm-slim",
+      "26": "node:26.15.1-bookworm-slim"
     },
     "python": {
       "3.14": "python:3.14.10-slim-bookworm",

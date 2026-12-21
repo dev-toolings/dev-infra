@@ -131,7 +131,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `infra-postgres` runs PostgreSQL 17 (`postgres:17-alpine`) on the new volume
   `infra_postgres17_data`, filled from the PostgreSQL 16 data with `pg_dumpall`; the old
   `infra_postgres_data` volume is removed.
-- New Docker projects start on the exact patch of their runtime line: Node 24.22.3 and 26.13.1,
+- New Docker projects start on the exact patch of their runtime line: Node 24.24.0 and 26.15.1,
   Python 3.14.10 and 3.13.18, PHP 8.5.13 and 8.4.28 on FrankenPHP 1.14.0, Bun 1.4.5. Python
   projects use the official `python` image, tagged with its patch, and copy uv 0.13.9 from its
   own image (the uv images carry no Python patch). Existing projects keep their Dockerfile.
