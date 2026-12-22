@@ -354,6 +354,7 @@ devhub versions --json   # the full report
 |---|---|
 | endoflife.date | end of support, LTS and latest patch of each line, for runtimes, services, Symfony and Laravel |
 | OSV.dev | CVEs and advisories of npm, PyPI and Packagist packages |
+| Packagist advisories | the advisories that make Composer refuse to install a version, when OSV.dev lacks them |
 | nodejs.org | Node.js security releases after the pinned patch |
 | npm, PyPI, Packagist, GitHub | latest release of each package, and of uv, Composer and FrankenPHP |
 

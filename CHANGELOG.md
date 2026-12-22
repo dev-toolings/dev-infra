@@ -207,6 +207,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs:watch` scripts. The Markdown guides stay in `docs/`.
 
 ### Fixed
+- `devhub versions` also reads the Packagist advisories, the ones Composer uses to refuse an
+  install. A refused PHP pin showed as outdated, and now shows as vulnerable.
 - New Laravel and Symfony projects start again. Composer refused `laravel/octane` and four
   Symfony packages after security advisories. Every PHP pin moved within its major, with
   FrankenPHP 1.14.2, PHP 8.5.14 and 8.4.29, and Composer 2.11.4.

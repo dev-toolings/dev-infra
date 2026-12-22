@@ -124,6 +124,13 @@ func check(ctx context.Context, sources Sources, item *Item, now time.Time) {
 			failed("advisories", err)
 		}
 		item.Vulns = append(item.Vulns, vulns...)
+		if item.Ecosystem == "Packagist" {
+			refused, err := sources.composerAdvisories(ctx, item.Name, item.Version, item.Vulns)
+			if err != nil {
+				failed("Packagist advisories", err)
+			}
+			item.Vulns = append(item.Vulns, refused...)
+		}
 	}
 	classify(item, ended, now)
 }

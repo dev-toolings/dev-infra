@@ -23,15 +23,18 @@ type Sources struct {
 	NPM       string
 	PyPI      string
 	Packagist string
-	Node      string
-	GitHub    string
+	// Advisories is the API that Composer asks before an install.
+	Advisories string
+	Node       string
+	GitHub     string
 }
 
 func publicSources() Sources {
 	return Sources{
 		Client: &http.Client{Timeout: 20 * time.Second}, Lifecycle: "https://endoflife.date", OSV: "https://api.osv.dev",
 		NPM: "https://registry.npmjs.org", PyPI: "https://pypi.org", Packagist: "https://repo.packagist.org",
-		Node: "https://nodejs.org", GitHub: "https://api.github.com",
+		Advisories: "https://packagist.org",
+		Node:       "https://nodejs.org", GitHub: "https://api.github.com",
 	}
 }
 

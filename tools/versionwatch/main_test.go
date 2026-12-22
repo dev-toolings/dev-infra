@@ -153,9 +153,12 @@ func TestAPackageOnAnLTSLineIsComparedWithinIt(t *testing.T) {
 		w.Write([]byte(`{"packages":{"symfony/string":[{"version":"v8.1.10"},{"version":"v7.4.20"},{"version":"v7.4.19"}]}}`))
 	})
 	mux.HandleFunc("/v1/query", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{}`)) })
+	mux.HandleFunc("/api/security-advisories/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"advisories":{"symfony/string":[]}}`))
+	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	sources := Sources{Client: server.Client(), Lifecycle: server.URL, OSV: server.URL, Packagist: server.URL}
+	sources := Sources{Client: server.Client(), Lifecycle: server.URL, OSV: server.URL, Packagist: server.URL, Advisories: server.URL}
 	// The framework is at 7.4.22, but this component has no release since 7.4.20.
 	item := Item{Kind: "package", Ecosystem: "Packagist", Name: "symfony/string", Version: "7.4.20"}
 	check(context.Background(), sources, &item, now)
@@ -239,5 +242,78 @@ func TestTheFrankenPHPServerIsAPinOfItsOwn(t *testing.T) {
 	}
 	if len(servers) != 1 || servers[0].Version != "1.13.0" || servers[0].Latest != "1.14.0" || servers[0].State != stateOutdated {
 		t.Errorf("got %+v", servers)
+	}
+}
+
+func TestComposerRangesTellAffectedVersionsAndTheirFix(t *testing.T) {
+	symfony := ">=7.3.0,<7.4.0|>=7.4.0,<7.4.27|>=8.0.0,<8.1.0|>=8.1.0,<8.1.15"
+	cases := []struct {
+		affected, version string
+		hit               bool
+		fixed             string
+	}{
+		{"<2.27.0", "2.23.0", true, "2.27.0"},
+		{"<2.27.0", "2.27.0", false, ""},
+		{symfony, "7.4.26", true, "7.4.27"},
+		{symfony, "7.4.27", false, ""},
+		{symfony, "7.3.9", true, "7.4.27"},
+		{symfony, "8.1.14", true, "8.1.15"},
+		{">13.19.0 <13.45.0 || <= 12.1", "12.1.0", true, ""},
+		{"1.0.0 - 1.2.0", "1.2.0", true, ""},
+		{"=1.4.0", "1.4.1", false, ""},
+		{">=2.0.0-beta1,<2.1.0-RC2", "2.0.0", true, "2.1.0"},
+	}
+	for _, test := range cases {
+		alternatives, err := parseRange(test.affected)
+		if err != nil {
+			t.Errorf("%s: %v", test.affected, err)
+			continue
+		}
+		hit := matching(alternatives, parts(test.version)) != nil
+		if hit != test.hit {
+			t.Errorf("%s in %s: got %v", test.version, test.affected, hit)
+		}
+		if fixed := firstFixed(alternatives, parts(test.version)); hit && fixed != test.fixed {
+			t.Errorf("%s in %s: fixed in %q", test.version, test.affected, fixed)
+		}
+	}
+	for _, unknown := range []string{"", "*", "^1.0", "~2.1", "<2.4.7-p3", "!=1.0"} {
+		if _, err := parseRange(unknown); err == nil {
+			t.Errorf("%q was read as a range", unknown)
+		}
+	}
+}
+
+func TestAPinThatComposerRefusesIsVulnerable(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/p2/laravel/octane.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"packages":{"laravel/octane":[{"version":"v2.28.0"}]}}`))
+	})
+	mux.HandleFunc("/v1/query", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"vulns":[{"id":"GHSA-known"}]}`)) })
+	mux.HandleFunc("/v1/vulns/GHSA-known", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"id":"GHSA-known"}`)) })
+	ranges := "<2.27.0"
+	mux.HandleFunc("/api/security-advisories/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("packages[]") != "laravel/octane" {
+			t.Errorf("asked for %s", r.URL.RawQuery)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"advisories": map[string]any{"laravel/octane": []map[string]any{
+			{"advisoryId": "PKSA-new", "cve": nil, "title": "bad", "severity": "medium", "affectedVersions": ranges, "sources": []map[string]string{{"remoteId": "GHSA-new"}}},
+			{"advisoryId": "PKSA-same", "affectedVersions": "<3.0.0", "sources": []map[string]string{{"remoteId": "GHSA-known"}}},
+			{"advisoryId": "PKSA-old", "affectedVersions": "<2.0.0"},
+		}}})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	sources := Sources{Client: server.Client(), OSV: server.URL, Packagist: server.URL, Advisories: server.URL}
+	item := Item{Kind: "package", Ecosystem: "Packagist", Name: "laravel/octane", Version: "2.23.0"}
+	check(context.Background(), sources, &item, now)
+	want := Vuln{ID: "PKSA-new", Summary: "bad", Severity: "moderate", Fixed: "2.27.0"}
+	if item.State != stateVulnerable || len(item.Vulns) != 2 || item.Vulns[1] != want {
+		t.Errorf("got %+v", item)
+	}
+	// A range that cannot be read is a gap in the check, not a healthy pin.
+	ranges = "^2.0"
+	if vulns, err := sources.composerAdvisories(context.Background(), "laravel/octane", "2.28.0", []Vuln{{ID: "GHSA-known"}}); err == nil || len(vulns) != 0 {
+		t.Errorf("got %+v, %v", vulns, err)
 	}
 }
