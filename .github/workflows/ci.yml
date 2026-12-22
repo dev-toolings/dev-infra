@@ -95,3 +95,31 @@ jobs:
 
       - name: Bats tests
         run: bats tests
+
+  postgres-image:
+    name: PostgreSQL image (${{ matrix.arch }})
+    # pgvector compiles different code on each architecture: build both.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build the image
+        run: docker compose --env-file .env.example -f compose.yml --profile core build postgres
+
+      - name: Use pgvector
+        run: |
+          image="$(docker compose --env-file .env.example -f compose.yml --profile core config --format json | jq -r .services.postgres.image)"
+          docker run -d --name pgvector-check -e POSTGRES_PASSWORD=test "$image"
+          # Over TCP: the server that initializes the data listens only on its socket.
+          for _ in $(seq 30); do docker exec pgvector-check pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
+          docker exec pgvector-check psql -U postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE EXTENSION vector" \
+            -c "SELECT '[1,2,3]'::vector <-> '[1,2,4]'::vector, '[1,2,3]'::halfvec(3) <-> '[1,2,4]'::halfvec(3)"

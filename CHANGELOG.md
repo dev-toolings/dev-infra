@@ -215,7 +215,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to stop the services and then fail before starting them again.
 - The shared PostgreSQL image builds on arm64, Apple Silicon included. pgvector failed to
   compile there, which stopped `devhub up`.
-- The CI also runs the backend and Bats tests on macOS.
+- The CI also runs the backend and Bats tests on macOS, and builds the PostgreSQL image on
+  x86-64 and arm64.
 - Native callbacks find the Docker bridge gateway while docker0 has no carrier.
 - A literal `$` or `\` in a Compose file or a recipe variable reaches the container
   unchanged instead of doubled.
