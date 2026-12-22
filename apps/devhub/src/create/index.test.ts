@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import versions from "../../../../data/versions.json";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -248,10 +249,11 @@ test("a Python project runs on the exact patch of its line, with uv copied from 
 test("the chosen release lines reach the image and the dependencies, and only where they apply", async () => {
   const { root, creator } = fixture();
   const plan = await creator.plan(input({ stack: "php", options: { phpVersion: "8.4", symfonyVersion: "8.1" } }));
-  expect(plan.docker!.dockerfile).toContain("ARG PHP_VERSION=8.4.28\n");
+  const image = versions.lines.php["8.4"];
+  expect(plan.docker!.dockerfile).toContain(`ARG PHP_VERSION=${/-php([\d.]+)-/.exec(image)![1]}\n`);
   expect(plan.docker!.dockerfile).toContain('ARG SYSTEM_PACKAGES=""\n');
   expect(plan.docker!.dockerfile).toContain("FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_VERSION}-${DEBIAN_RELEASE} AS base\n");
-  expect(plan.docker!.image).toBe("dunglas/frankenphp:1.14.0-php8.4.28-trixie");
+  expect(plan.docker!.image).toBe(image);
   await creator.apply(plan, false);
   expect(readFileSync(join(root, "shop/Dockerfile"), "utf8")).toBe(plan.docker!.dockerfile);
   expect(JSON.parse(readFileSync(join(root, "shop/composer.json"), "utf8")).require["symfony/runtime"]).toStartWith("8.1.");

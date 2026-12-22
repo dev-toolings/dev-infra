@@ -31,27 +31,27 @@
     "mypy": "2.4.1"
   },
   "Packagist": {
-    "laravel/framework": "13.46.0",
-    "laravel/octane": "2.23.0",
-    "laravel/pint": "1.32.3",
-    "larastan/larastan": "3.14.0",
-    "predis/predis": "3.7.1",
+    "laravel/framework": "13.49.0",
+    "laravel/octane": "2.28.0",
+    "laravel/pint": "1.33.0",
+    "larastan/larastan": "3.16.0",
+    "predis/predis": "3.8.2",
     "symfony/monolog-bundle": "4.1.0",
-    "doctrine/orm": "3.7.6",
-    "doctrine/doctrine-bundle": "3.3.4",
+    "doctrine/orm": "3.8.0",
+    "doctrine/doctrine-bundle": "3.4.2",
     "doctrine/doctrine-migrations-bundle": "4.0.1",
-    "api-platform/symfony": "5.0.14",
-    "api-platform/doctrine-orm": "5.0.14",
+    "api-platform/symfony": "5.1.0",
+    "api-platform/doctrine-orm": "5.1.0",
     "nelmio/cors-bundle": "2.6.1",
-    "pestphp/pest": "5.3.5",
+    "pestphp/pest": "5.3.7",
     "pestphp/pest-plugin-laravel": "5.0.1",
-    "phpstan/phpstan": "2.3.5",
-    "phpstan/phpstan-symfony": "2.1.1",
-    "friendsofphp/php-cs-fixer": "3.95.28"
+    "phpstan/phpstan": "2.4.1",
+    "phpstan/phpstan-symfony": "2.1.3",
+    "friendsofphp/php-cs-fixer": "3.95.33"
   },
   "images": {
     "bun": "oven/bun:1.4.5-slim",
-    "composer": "composer:2.9.5",
+    "composer": "composer:2.11.4",
     "uv": "ghcr.io/astral-sh/uv:0.13.9"
   },
   "lines": {
@@ -64,35 +64,35 @@
       "3.13": "python:3.13.18-slim-bookworm"
     },
     "php": {
-      "8.5": "dunglas/frankenphp:1.14.0-php8.5.13-trixie",
-      "8.4": "dunglas/frankenphp:1.14.0-php8.4.28-trixie"
+      "8.5": "dunglas/frankenphp:1.14.2-php8.5.14-trixie",
+      "8.4": "dunglas/frankenphp:1.14.2-php8.4.29-trixie"
     },
     "symfony": {
       "7.4": {
-        "symfony/framework-bundle": "7.4.26",
-        "symfony/runtime": "7.4.23",
-        "symfony/string": "7.4.22",
-        "symfony/console": "7.4.23",
-        "symfony/dotenv": "7.4.18",
-        "symfony/validator": "7.4.23",
-        "symfony/serializer": "7.4.26",
-        "symfony/property-access": "7.4.23",
-        "symfony/property-info": "7.4.23",
-        "symfony/mailer": "7.4.26",
-        "symfony/twig-bundle": "7.4.21"
+        "symfony/framework-bundle": "7.4.27",
+        "symfony/runtime": "7.4.26",
+        "symfony/string": "7.4.27",
+        "symfony/console": "7.4.27",
+        "symfony/dotenv": "7.4.27",
+        "symfony/validator": "7.4.27",
+        "symfony/serializer": "7.4.27",
+        "symfony/property-access": "7.4.27",
+        "symfony/property-info": "7.4.27",
+        "symfony/mailer": "7.4.27",
+        "symfony/twig-bundle": "7.4.26"
       },
       "8.1": {
-        "symfony/framework-bundle": "8.1.14",
-        "symfony/runtime": "8.1.11",
-        "symfony/string": "8.1.10",
-        "symfony/console": "8.1.11",
-        "symfony/dotenv": "8.1.6",
-        "symfony/validator": "8.1.11",
-        "symfony/serializer": "8.1.14",
-        "symfony/property-access": "8.1.11",
-        "symfony/property-info": "8.1.11",
-        "symfony/mailer": "8.1.14",
-        "symfony/twig-bundle": "8.1.9"
+        "symfony/framework-bundle": "8.1.15",
+        "symfony/runtime": "8.1.14",
+        "symfony/string": "8.1.15",
+        "symfony/console": "8.1.15",
+        "symfony/dotenv": "8.1.15",
+        "symfony/validator": "8.1.15",
+        "symfony/serializer": "8.1.15",
+        "symfony/property-access": "8.1.15",
+        "symfony/property-info": "8.1.15",
+        "symfony/mailer": "8.1.15",
+        "symfony/twig-bundle": "8.1.14"
       }
     }
   }

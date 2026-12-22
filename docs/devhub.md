@@ -357,7 +357,7 @@ devhub versions --json   # the full report
 | nodejs.org | Node.js security releases after the pinned patch |
 | npm, PyPI, Packagist, GitHub | latest release of each package, and of uv, Composer and FrankenPHP |
 
-A pin is compared with the latest patch of its own line: PHP 8.5.13 is up to date while 8.6
+A pin is compared with the latest patch of its own line: PHP 8.5.14 is up to date while 8.6
 exists, which shows apart as New line available. A missing Node.js security release counts
 as an advisory. For PHP and Python, a newer patch shows as Update available: their patches
 are mostly security fixes, but no source maps each fix to the versions it affects.
