@@ -213,6 +213,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spelling. Links, hard links and the OrbStack and Docker Desktop sockets are now refused.
 - `devhub up` and `devhub restart` work with Bash 3.2, the version macOS ships. `restart`
   used to stop the services and then fail before starting them again.
+- The shared PostgreSQL image builds on arm64, Apple Silicon included. pgvector failed to
+  compile there, which stopped `devhub up`.
 - The CI also runs the backend and Bats tests on macOS.
 - Native callbacks find the Docker bridge gateway while docker0 has no carrier.
 - A literal `$` or `\` in a Compose file or a recipe variable reaches the container

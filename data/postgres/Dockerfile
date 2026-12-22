@@ -4,9 +4,10 @@ FROM ${POSTGRES_IMAGE} AS extension
 # pgvector v1.0.0, built against this server's headers.
 ADD --checksum=sha256:da29e434fa3eca443878bd6f7995b1ed9479130185a83d5e8dd7214e940dc247 https://codeload.github.com/pgvector/pgvector/tar.gz/5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc /tmp/vector.tar.gz
 WORKDIR /tmp/vector
+# On arm64, pgvector needs FLT16_MAX: Alpine's float.h lacks it, the compiler knows its value.
 RUN apk add --no-cache build-base \
     && tar -xzf /tmp/vector.tar.gz --strip-components=1 \
-    && make OPTFLAGS="" with_llvm=no \
+    && make OPTFLAGS="" with_llvm=no PG_CPPFLAGS="-DFLT16_MAX=__FLT16_MAX__" \
     && make OPTFLAGS="" with_llvm=no install DESTDIR=/extension
 
 FROM ${POSTGRES_IMAGE}
