@@ -18,8 +18,9 @@ if not bun:
     raise SystemExit("Bun is required for backend checks")
 
 with tempfile.TemporaryDirectory(prefix="devhub-backend-") as directory:
-    root = Path(directory)
-    for name in ("home", "state", "runtime", "config", "bin"):
+    # macOS reaches its temporary folder through a symlink, which the state checks refuse.
+    root = Path(directory).resolve()
+    for name in ("home", "state", "runtime", "config", "bin", "tmp"):
         (root / name).mkdir(mode=0o700)
     log = root / "unexpected-tools"
     for tool in ("docker", "docker-compose", "pvecli", "systemctl", "journalctl", "busctl", "dbus-send", "systemd-run", "ss", "lsof", "make", "sh", *(("git",) if args.deny_git else ())):
@@ -29,6 +30,7 @@ with tempfile.TemporaryDirectory(prefix="devhub-backend-") as directory:
                         "exit 97\n")
         shim.chmod(0o700)
     environment = dict(os.environ, HOME=str(root / "home"),
+                       TMPDIR=str(root / "tmp"),
                        XDG_CONFIG_HOME=str(root / "config"),
                        XDG_STATE_HOME=str(root / "state"),
                        XDG_RUNTIME_DIR=str(root / "runtime"),

@@ -13,6 +13,7 @@ import { privateDataSecrets, removePrivateData } from "./data-services";
 import { redactLogLine, redactOutput as redactCommandOutput, redactText } from "../operations/logger";
 import { emptyResources, FeatureDocker, hostExecutor } from "./docker";
 import { featureLock } from "./lock";
+import { engineStorage, lockCommand } from "../platform";
 import { inside, listRecipes, readRecipe, readRecipeFile, recipeError, recipeId } from "./recipe";
 import { renderCompose, verifyComposePaths } from "./compose";
 import { prepareProject, projectRecipe, purgeProjectDatabase } from "./project";
@@ -317,7 +318,7 @@ export class Environments {
     const docker = await this.run(["docker", "info", "--format", "{{.DockerRootDir}}"], { timeoutMs: 10_000, maxOutputBytes: 16_000 });
     const dockerRoot = docker.stdout.trim();
     if (docker.code !== 0 || !isAbsolute(dockerRoot)) fail("The local Docker Engine is unavailable", "docker_unavailable", 503);
-    const targets = new Set([worktreeRoot, this.options.stateDir, dockerRoot]);
+    const targets = new Set([worktreeRoot, this.options.stateDir, engineStorage(dockerRoot)]);
     for (const path of targets) {
       let fs;
       try { fs = statfsSync(path); }
@@ -1142,7 +1143,7 @@ export class Environments {
     const git = Bun.which("git");
     const commands: [string, string[]][] = [
       ["compose", ["docker", "compose", "version", "--short"]], ["engine", ["docker", "info", "--format", "{{.OSType}}"]],
-      ["flock", ["flock", "--version"]], ["timer", ["systemctl", "--user", "is-active", "devhub-feature-reconcile.timer"]],
+      ["flock", [...lockCommand("/dev/null", 0), "true"]], ["timer", ["systemctl", "--user", "is-active", "devhub-feature-reconcile.timer"]],
     ];
     const checks = await Promise.all(commands.map(async ([name, argv]) => {
       try {

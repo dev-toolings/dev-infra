@@ -131,7 +131,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `infra-postgres` runs PostgreSQL 17 (`postgres:17-alpine`) on the new volume
   `infra_postgres17_data`, filled from the PostgreSQL 16 data with `pg_dumpall`; the old
   `infra_postgres_data` volume is removed.
-- New Docker projects start on the exact patch of their runtime line: Node 24.22.3 and 26.13.1,
+- New Docker projects start on the exact patch of their runtime line: Node 24.24.0 and 26.15.1,
   Python 3.14.10 and 3.13.18, PHP 8.5.13 and 8.4.28 on FrankenPHP 1.14.0, Bun 1.4.5. Python
   projects use the official `python` image, tagged with its patch, and copy uv 0.13.9 from its
   own image (the uv images carry no Python patch). Existing projects keep their Dockerfile.
@@ -207,6 +207,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs:watch` scripts. The Markdown guides stay in `docs/`.
 
 ### Fixed
+- DevHub and new Node projects use Hono 4.13.28. DevHub ran 4.13.14, which has six known
+  advisories.
+- `devhub versions` also reads the Packagist advisories, the ones Composer uses to refuse an
+  install. A refused PHP pin showed as outdated, and now shows as vulnerable.
+- New Laravel and Symfony projects start again. Composer refused `laravel/octane` and four
+  Symfony packages after security advisories. Every PHP pin moved within its major, with
+  FrankenPHP 1.14.2, PHP 8.5.14 and 8.4.29, and Composer 2.11.4.
+- The project manager starts on macOS, in Docker mode. It no longer reads `/proc` or calls
+  `ss` and `flock` there. Native mode needs systemd and is refused with a clear message.
+- On macOS, a project could mount the Docker socket through its real path or another
+  spelling. Links, hard links and the OrbStack and Docker Desktop sockets are now refused.
+- `devhub up` and `devhub restart` work with Bash 3.2, the version macOS ships. `restart`
+  used to stop the services and then fail before starting them again.
+- The shared PostgreSQL image builds on arm64, Apple Silicon included. pgvector failed to
+  compile there, which stopped `devhub up`.
+- The CI also runs the backend and Bats tests on macOS, and builds the PostgreSQL image on
+  x86-64 and arm64.
 - Native callbacks find the Docker bridge gateway while docker0 has no carrier.
 - A literal `$` or `\` in a Compose file or a recipe variable reaches the container
   unchanged instead of doubled.

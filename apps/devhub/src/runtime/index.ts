@@ -3,6 +3,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CHECKOUT_DIR } from "../paths";
+import { assertNativeSupported } from "../platform";
 import { parseDocument } from "yaml";
 import { assertSharedDataUntouched, managedEntry, type ComposeModel } from "./mounts";
 import { approvedOverride } from "../security/override";
@@ -11,7 +12,7 @@ import { followLines } from "./executor";
 import { connectProjectNetwork } from "../services";
 import { DevHubError, type CatalogPort, type Component, type ContainerInfo, type Executor, type LogEntry, type Project, type RuntimePort, type ComponentStatus, type ContainerLogLine, type FollowHandle, type Follower } from "@devhub/contracts";
 
-type Options = { run: Executor; follow?: Follower; stateDir: string; assertAllowedPath: CatalogPort["assertAllowedPath"]; fetch?: (input: string, init?: BunFetchRequestInit) => Promise<Response>; resolveExecutable?: (command: string) => string | null };
+type Options = { run: Executor; follow?: Follower; stateDir: string; assertAllowedPath: CatalogPort["assertAllowedPath"]; fetch?: (input: string, init?: BunFetchRequestInit) => Promise<Response>; resolveExecutable?: (command: string) => string | null; platform?: NodeJS.Platform };
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ID = /^[a-f0-9]{12,64}$/;
 const LOG_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
@@ -59,7 +60,8 @@ function labels(record: Record<string, unknown>): Record<string, string> {
   }
   return {};
 }
-function assertLocalBus(): void {
+function assertLocalBus(platform?: NodeJS.Platform): void {
+  assertNativeSupported(platform);
   const runtime = process.env.XDG_RUNTIME_DIR;
   if (!runtime || !isAbsolute(runtime) || typeof process.getuid !== "function") throw err("A local systemd user session is required", "runtime_unavailable", 503);
   const info = lstatSync(runtime);
@@ -106,10 +108,11 @@ export class Runtime implements RuntimePort {
   private readonly assertAllowedPath: CatalogPort["assertAllowedPath"];
   private readonly fetcher: NonNullable<Options["fetch"]>;
   private readonly resolver: NonNullable<Options["resolveExecutable"]>;
+  private readonly platform?: NodeJS.Platform;
   private seq = 0;
 
   constructor(options: Options) {
-    this.run = options.run; this.follow = options.follow ?? guardFollower(followLines); this.stateDir = resolve(options.stateDir); this.assertAllowedPath = options.assertAllowedPath;
+    this.platform = options.platform; this.run = options.run; this.follow = options.follow ?? guardFollower(followLines); this.stateDir = resolve(options.stateDir); this.assertAllowedPath = options.assertAllowedPath;
     this.fetcher = options.fetch ?? ((input, init) => fetch(input, init)); this.resolver = options.resolveExecutable ?? ((command) => Bun.which(command));
   }
   private validate(project: Project, component: Component): { root: string; cwd: string } {
@@ -269,7 +272,7 @@ export class Runtime implements RuntimePort {
       return;
     }
     if (component.kind !== "native") throw err("Unsupported runtime kind");
-    assertLocalBus();
+    assertLocalBus(this.platform);
     const unit = await this.nativeUnit(project, component, cwd, true);
     if (!(await this.unitOwned(unit, true))) throw err("Refusing to overwrite an unowned systemd unit", "runtime_ownership", 403);
     for (const args of [["systemctl", "--user", "link", "--runtime", "--force", unit.path], ["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "start", unit.name]]) {
@@ -285,7 +288,7 @@ export class Runtime implements RuntimePort {
       if (result.code !== 0) throw err("Compose stop failed", "runtime_stop", 502); return;
     }
     if (component.kind !== "native") throw err("Unsupported runtime kind");
-    assertLocalBus(); const unit = await this.nativeUnit(project, component, cwd, false);
+    assertLocalBus(this.platform); const unit = await this.nativeUnit(project, component, cwd, false);
     if (!(await this.unitOwned(unit))) throw err("Refusing to control an unowned systemd unit", "runtime_ownership", 403);
     const result = await this.run(["systemctl", "--user", "stop", unit.name], TIME);
     if (result.code !== 0) throw err("systemd user service stop failed", "runtime_stop", 502);
@@ -305,7 +308,7 @@ export class Runtime implements RuntimePort {
       if (running && replicas.some((r) => state(r) !== "running" || health(r) === "unhealthy")) { blocked = "unhealthy"; detail = "A selected container is unhealthy or not running"; }
       else if (running && replicas.some((r) => health(r) === "starting" || (component.compose!.managed && health(r) !== "healthy"))) { blocked = "starting"; detail = "A selected container healthcheck is still starting"; }
     } else if (component.kind === "native") {
-      assertLocalBus(); const unit = await this.nativeUnit(project, component, cwd, false);
+      assertLocalBus(this.platform); const unit = await this.nativeUnit(project, component, cwd, false);
       if (!(await this.unitOwned(unit))) return { componentId: component.id, state: "stopped", ready: false };
       const result = await this.run(["systemctl", "--user", "show", unit.name, "--property=ActiveState,SubState"], READ);
       if (result.code !== 0) throw err("systemd status failed", "runtime_status", 502);
@@ -349,7 +352,7 @@ export class Runtime implements RuntimePort {
       }
       result = { code: 0, stdout: outputs.join("\n"), stderr: "" };
     } else if (component.kind === "native") {
-      assertLocalBus(); const unit = await this.nativeUnit(project, component, cwd, false);
+      assertLocalBus(this.platform); const unit = await this.nativeUnit(project, component, cwd, false);
       if (!(await this.unitOwned(unit))) throw err("Refusing to read logs for an unowned systemd unit", "runtime_ownership", 403);
       // journalctl reads "YYYY-MM-DD HH:MM:SS.ffffff UTC"; --lines=+N keeps the oldest N.
       const window = since === undefined ? ["--lines", String(count)] : ["--since", `${since.replace("T", " ").replace(/Z$/, "")} UTC`, `--lines=+${count}`];

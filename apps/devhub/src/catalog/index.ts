@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync, statSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DevHubError, type Action, type CatalogPort, type Component, type DirectoryListing, type Operation, type OperationClaim, type Project, type ProjectInput, type Root } from "@devhub/contracts";
 import { ensureStateDir } from "../state";
 import { redactText } from "../operations/logger";
+import { bootId, pidNamespace, processIdentity, processStart, type ProcessIdentity } from "../platform";
 import { SERVICE_CONTAINERS } from "../services";
 
 const DB_VERSION = 1;
@@ -22,7 +23,7 @@ const SELECTOR = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SAFE_RECORD_KEY = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/;
 
 type CatalogOptions = { stateDir: string; infraDir: string; dbPath?: string; reservedPorts?: number[] };
-type Owner = { pid: number; start: string; boot: string; namespace: number; nonce: string };
+type Owner = ProcessIdentity & { pid: number; nonce: string };
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 function error(message: string, code = "invalid", status = 400): never { throw new DevHubError(message, code, status); }
@@ -94,34 +95,14 @@ function loopbackUrl(input: string, reserved: Set<number>): { url: string; port:
   return { url: parsed.href, port };
 }
 function normalizedComposeName(value: string): string { return value.toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[_-]+/, ""); }
-function processIdentity(): Owner {
-  const pid = process.pid;
-  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-  const end = stat.lastIndexOf(")");
-  const tokens = stat.slice(end + 1).trim().split(/\s+/);
-  const start = tokens[19];
-  if (!end || !start || !/^\d+$/.test(start)) error("Cannot establish process identity", "owner_unavailable", 503);
-  const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  const namespace = statSync(`/proc/${pid}/ns/pid`).ino;
-  if (!boot || !Number.isSafeInteger(namespace)) error("Cannot establish process identity", "owner_unavailable", 503);
-  return { pid, start, boot, namespace, nonce: crypto.randomUUID() };
+function currentOwner(): Owner {
+  try { return { pid: process.pid, ...processIdentity(), nonce: crypto.randomUUID() }; }
+  catch { return error("Cannot establish process identity", "owner_unavailable", 503); }
 }
 function alive(owner: Partial<Owner>, currentBoot: string): boolean | "unknown" {
   if (!Number.isInteger(owner.pid) || owner.pid! <= 0 || !owner.start || !/^\d+$/.test(owner.start) || !owner.boot || !Number.isSafeInteger(owner.namespace) || !owner.nonce) return "unknown";
-  if (!currentBoot) return "unknown";
   if (owner.boot !== currentBoot) return false;
-  let namespace: number;
-  try { namespace = statSync(`/proc/${process.pid}/ns/pid`).ino; } catch { return "unknown"; }
-  if (namespace !== owner.namespace) return "unknown";
-  let stat: string;
-  try { stat = readFileSync(`/proc/${owner.pid}/stat`, "utf8"); } catch (cause) {
-    const code = (cause as NodeJS.ErrnoException).code;
-    return code === "ENOENT" || code === "ESRCH" ? false : "unknown";
-  }
-  const end = stat.lastIndexOf(")");
-  const start = stat.slice(end + 1).trim().split(/\s+/)[19];
-  if (!start || !/^\d+$/.test(start)) return "unknown";
-  return start !== owner.start ? false : true;
+  try { return pidNamespace() === owner.namespace ? processStart(owner.pid!) === owner.start : "unknown"; } catch { return "unknown"; }
 }
 
 export class Catalog implements CatalogPort {
@@ -157,7 +138,7 @@ export class Catalog implements CatalogPort {
     this.db.exec("PRAGMA foreign_keys=ON");
     this.db.exec("PRAGMA busy_timeout=5000");
     this.checkDbFiles();
-    this.instanceOwner = processIdentity();
+    this.instanceOwner = currentOwner();
     this.persistReservedPorts([8040, 5175, ...(options.reservedPorts ?? [])]);
     this.recoverOperations();
   }
@@ -432,7 +413,7 @@ export class Catalog implements CatalogPort {
   removeProject(id: string): void { safeId(id,"project ID"); this.transaction(() => { if (!this.db.query("SELECT 1 FROM projects WHERE id=?").get(id)) error("Project not found","not_found",404); if (this.db.query("SELECT 1 FROM operations WHERE project_id=? AND state IN ('queued','running')").get(id)) error("Project has an active operation","conflict",409); this.db.query("DELETE FROM operations WHERE project_id=?").run(id); this.db.query("DELETE FROM projects WHERE id=?").run(id); }); }
   private operation(row: Record<string,unknown>): Operation { return { id:String(row.id),projectId:String(row.project_id),action:row.action as Action,componentIds:parseJson<string[]>(String(row.component_ids)),state:row.state as Operation["state"],createdAt:String(row.created_at),updatedAt:String(row.updated_at),...(row.error ? {error:String(row.error)} : {}),...(row.idempotency_key ? {idempotencyKey:String(row.idempotency_key)} : {}) }; }
   private recoverWithinTransaction(): void {
-    let boot = ""; try { boot = readFileSync("/proc/sys/kernel/random/boot_id","utf8").trim(); } catch { return; }
+    let boot: string; try { boot = bootId(); } catch { return; }
     const rows = this.db.query("SELECT * FROM operations WHERE state IN ('queued','running')").all() as Array<Record<string,unknown>>;
     for (const row of rows) {
       const state = alive({pid:row.owner_pid as number,start:row.owner_start as string,boot:row.owner_boot as string,namespace:row.owner_namespace as number,nonce:row.owner_nonce as string},boot);
@@ -443,7 +424,7 @@ export class Catalog implements CatalogPort {
     safeId(projectId,"project ID"); if (!["start","stop","restart","check"].includes(action)) error("Invalid operation action");
     if (!Array.isArray(componentIds) || componentIds.length > MAX_COMPONENTS) error("Invalid component selection");
     if (idempotencyKey !== undefined && !/^[a-zA-Z0-9_-]{1,128}$/.test(idempotencyKey)) error("Invalid idempotency key");
-    processIdentity();
+    currentOwner();
     const owner = this.instanceOwner;
     return this.transaction(() => {
       this.recoverWithinTransaction(); const project = this.getProject(projectId); const selected = [...new Set(componentIds)].sort();

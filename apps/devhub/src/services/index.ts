@@ -16,7 +16,7 @@ type Definition = ServiceOption & { port: number; instance?: (secret: string, co
 
 /** `default` is the version of the container in compose.yml, which every project on that version shares. */
 const SERVICES: Definition[] = [{
-  id: "postgres", name: "PostgreSQL", versions: ["18", "17", "16", "15"], default: "16", port: 5432,
+  id: "postgres", name: "PostgreSQL", versions: ["18", "17", "16", "15"], default: "17", port: 5432,
   instance: (secret, _container, version) => ({
     image: `postgres:${version}-alpine`,
     // From 18 the image keeps its data in a versioned folder under this path.
@@ -50,16 +50,24 @@ export const SERVICE_OPTIONS: ServiceOption[] = SERVICES.map(({ id, name, versio
 
 const containerName = (service: ServiceOption, version: string) => version === service.default ? `infra-${service.id}` : `infra-${service.id}-${version.replace(/\./g, "-")}`;
 export const serviceContainer = (id: string, version: string) => containerName(SERVICE_OPTIONS.find((service) => service.id === id)!, version);
+
+// Projects provisioned before PostgreSQL 17 became shared still own their named instance.
+const existingInstances = new Map([["infra-postgres-17", "postgres:17-alpine"]]);
+
 /** Resolve an alternate version selected by a managed project without provisioning it. */
 export function instanceImage(container: string): string | undefined {
   for (const service of SERVICES) {
     const version = service.versions.find((item) => item !== service.default && containerName(service, item) === container);
     if (version) return service.instance?.("", container, version).image;
   }
+  return existingInstances.get(container);
 }
 
 /** Every container a project may join: a managed stack reaches nothing else. */
-export const SERVICE_CONTAINERS = SERVICES.flatMap((service) => service.versions.map((version) => containerName(service, version)));
+export const SERVICE_CONTAINERS = [
+  ...SERVICES.flatMap((service) => service.versions.map((version) => containerName(service, version))),
+  ...existingInstances.keys(),
+];
 
 /** Docker cannot change the label of a network: a project whose services change gets a new network, so `devhub up` reconnects the right ones. */
 export const projectNetwork = (id: string, infra: string[]) => `devhub-${id}-${createHash("sha256").update([...infra].sort().join(",")).digest("hex").slice(0, 8)}`;

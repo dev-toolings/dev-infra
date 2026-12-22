@@ -204,7 +204,7 @@ test("generated native unit puts start limits in Unit before Service", async () 
   process.env.XDG_RUNTIME_DIR = userRuntime; delete process.env.DBUS_SESSION_BUS_ADDRESS;
   try {
     const native: Component = { id: "native", name: "Native", kind: "native", cwd: f.app, argv: ["example"], dependsOn: [] };
-    const runtime = new Runtime({ run: async () => ({ code: 0, stdout: "LoadState=not-found\nFragmentPath=\nDropInPaths=\n", stderr: "" }), resolveExecutable: () => "/usr/bin/example", stateDir: join(f.root, "state"), assertAllowedPath: (path) => path });
+    const runtime = new Runtime({ run: async () => ({ code: 0, stdout: "LoadState=not-found\nFragmentPath=\nDropInPaths=\n", stderr: "" }), resolveExecutable: () => "/usr/bin/example", platform: "linux", stateDir: join(f.root, "state"), assertAllowedPath: (path) => path });
     await runtime.start({ ...f.project, components: [native] }, native);
     const unitPath = join(f.root, "state", "units", `devhub-${(await import("node:crypto")).createHash("sha256").update("sample\0native").digest("hex").slice(0, 20)}.service`);
     const unit = readFileSync(unitPath, "utf8");
@@ -212,6 +212,16 @@ test("generated native unit puts start limits in Unit before Service", async () 
   } finally {
     if (previousRuntime === undefined) delete process.env.XDG_RUNTIME_DIR; else process.env.XDG_RUNTIME_DIR = previousRuntime;
     if (previousBus === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS; else process.env.DBUS_SESSION_BUS_ADDRESS = previousBus;
+  }
+});
+
+test("native components are refused on macOS without running a command", async () => {
+  const f = fixture();
+  const native: Component = { id: "native", name: "Native", kind: "native", cwd: f.app, argv: ["example"], dependsOn: [] };
+  const project = { ...f.project, components: [native] };
+  const runtime = new Runtime({ run: async () => { throw new Error("must not run"); }, stateDir: join(f.root, "state"), assertAllowedPath: (path) => path, platform: "darwin" });
+  for (const action of [() => runtime.start(project, native), () => runtime.stop(project, native), () => runtime.check(project, native), () => runtime.logs(project, native)]) {
+    await expect(action()).rejects.toMatchObject({ code: "native_unsupported" });
   }
 });
 
@@ -223,7 +233,7 @@ test("unit escaping protects quotes, percent, and backslash, and rejects newline
   try {
     const native: Component = { id: "native", name: '100% "app"', kind: "native", cwd: f.app, argv: ["example", "a\\b", 'say "hi"', "100%"], dependsOn: [] };
     const calls: string[][] = [];
-    const runtime = new Runtime({ run: async (argv) => { calls.push(argv); return { code: 0, stdout: argv.includes("show") ? "LoadState=not-found\nFragmentPath=\nDropInPaths=\n" : "", stderr: "" }; }, resolveExecutable: () => "/usr/bin/example", stateDir: join(f.root, "state"), assertAllowedPath: (path) => path });
+    const runtime = new Runtime({ run: async (argv) => { calls.push(argv); return { code: 0, stdout: argv.includes("show") ? "LoadState=not-found\nFragmentPath=\nDropInPaths=\n" : "", stderr: "" }; }, resolveExecutable: () => "/usr/bin/example", platform: "linux", stateDir: join(f.root, "state"), assertAllowedPath: (path) => path });
     await runtime.start({ ...f.project, components: [native] }, native);
     const unitPath = join(f.root, "state", "units", `devhub-${(await import("node:crypto")).createHash("sha256").update("sample\0native").digest("hex").slice(0, 20)}.service`);
     const unit = readFileSync(unitPath, "utf8");
@@ -231,7 +241,7 @@ test("unit escaping protects quotes, percent, and backslash, and rejects newline
     expect(unit).toContain('ExecStart="/usr/bin/example" "a\\\\b" "say \\"hi\\"" "100%%"');
     expect(calls.some((argv) => argv[0] === "systemctl" && argv.includes("--user"))).toBe(true);
     const bad: Component = { ...native, argv: ["example", "bad\narg"] };
-    const rejecting = new Runtime({ run: async () => ({ code: 0, stdout: "", stderr: "" }), resolveExecutable: () => "/usr/bin/example", stateDir: join(f.root, "state2"), assertAllowedPath: (path) => path });
+    const rejecting = new Runtime({ run: async () => ({ code: 0, stdout: "", stderr: "" }), resolveExecutable: () => "/usr/bin/example", platform: "linux", stateDir: join(f.root, "state2"), assertAllowedPath: (path) => path });
     await expect(rejecting.start({ ...f.project, components: [bad] }, bad)).rejects.toThrow("Newlines and NUL");
   } finally {
     if (previousRuntime === undefined) delete process.env.XDG_RUNTIME_DIR; else process.env.XDG_RUNTIME_DIR = previousRuntime;

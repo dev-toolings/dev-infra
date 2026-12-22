@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, readdirSync, statSync, unlinkSync, rmdirSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, readdirSync, unlinkSync, rmdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CHECKOUT_DIR } from "../paths";
+import { LISTENERS_COMMAND, listeningPorts, processIdentity } from "../platform";
 import { DevHubError, type CatalogPort, type Component, type Detection, type DiscoveryPort, type Executor, type PlannedFile, type Preset, type Project, type ProjectInput, type SetupInput, type SetupPlan } from "@devhub/contracts";
 import { COMPOSE_NAMES, SERVICE_NAME, composeFile, composeYaml, containerPorts, makeComposeFiles, plain, publishedPorts, readBounded, regular, within, type PortLink, type PublishedPort } from "./compose";
 import { classifyManifests, parseMakeTargets } from "./manifests";
@@ -48,16 +49,8 @@ function projectPorts(catalog: CatalogPort): Set<number> {
   return result;
 }
 function processOwner(): string {
-  try {
-    const statText = readFileSync("/proc/self/stat", "utf8");
-    const close = statText.lastIndexOf(")");
-    const fields = statText.slice(close + 2).trim().split(/\s+/);
-    const startTime = fields[19];
-    const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    const namespace = statSync("/proc/self/ns/pid").ino.toString();
-    if (close < 0 || !startTime || !/^\d+$/.test(startTime) || !/^[\da-f-]{36}$/i.test(bootId) || !/^\d+$/.test(namespace)) throw new Error();
-    return `${process.pid}:${startTime}:${bootId}:${namespace}`;
-  } catch { fail("Cannot establish a stable local process identity", "process_identity_unavailable", 503); }
+  try { const { start, boot, namespace } = processIdentity(); return `${process.pid}:${start}:${boot}:${namespace}`; }
+  catch { return fail("Cannot establish a stable local process identity", "process_identity_unavailable", 503); }
 }
 function fingerprint(path: string): string {
   const st = lstatSync(path);
@@ -72,7 +65,7 @@ function parseEnvControls(path: string): void {
 }
 function validateCommand(argv: string[]): void {
   const exact = (value: string[]) => argv.length === value.length && argv.every((x, i) => x === value[i]);
-  if (exact(["docker", "context", "inspect", "--format", "json"]) || exact(["docker", "ps", "-a", "--format", "{{json .}}"] ) || exact(["ss", "-H", "-ltn"])) return;
+  if (exact(["docker", "context", "inspect", "--format", "json"]) || exact(["docker", "ps", "-a", "--format", "{{json .}}"] ) || exact(LISTENERS_COMMAND)) return;
   if (argv.length >= 3 && argv.length <= 502 && argv[0] === "docker" && argv[1] === "inspect" && argv.slice(2).every((id) => /^[a-fA-F0-9]{12,64}$/.test(id))) return;
   fail("Discovery attempted an unsupported inspection command", "unsafe_command", 403);
 }
@@ -149,7 +142,9 @@ function projectMetadata(dir: string, labeled: string[][] = [], readControls = t
   if (regular(join(dir, "composer.json"))) composer = parseJson(readBounded(join(dir, "composer.json")));
   const stacks = classifyManifests(pkg, composer);
   for (const file of ["pyproject.toml", "go.mod"]) if (regular(join(dir, file))) stacks.push(file === "go.mod" ? "go" : "python");
-  const makeName = MAKE_NAMES.find((name) => regular(join(dir, name)));
+  // Listed rather than probed: a disk that ignores case would answer to every spelling.
+  const listed = new Set(readdirSync(dir));
+  const makeName = MAKE_NAMES.find((name) => listed.has(name) && regular(join(dir, name)));
   const make = makeName ? readBounded(join(dir, makeName)) : "";
   const makeTargets = parseMakeTargets(make).targets;
   const alternatives = [...labeled.map((files) => ({ files, source: "container configuration label" }))];
@@ -380,11 +375,8 @@ export class Discovery implements DiscoveryPort {
   async inspectFeatureInputs(path: string): Promise<DiscoveryEvidence> { return this.detect(path, {}, true); }
   presets(): Preset[] { return PRESETS.map((preset) => ({ ...preset })); }
   private async listeners(): Promise<Set<number>> {
-    const result = await runReadOnly(this.options.run, ["ss", "-H", "-ltn"]);
-    if (result.code !== 0) fail("Host listener inventory is unavailable", "inspection_unavailable", 503);
-    const ports = new Set<number>();
-    for (const match of result.stdout.matchAll(/:(\d+)(?:\s|$)/gm)) { const port = Number(match[1]); if (port > 0 && port < 65536) ports.add(port); }
-    return ports;
+    const result = await runReadOnly(this.options.run, LISTENERS_COMMAND);
+    return listeningPorts(result) ?? fail("Host listener inventory is unavailable", "inspection_unavailable", 503);
   }
   async freePort(start: number): Promise<number> {
     const used = new Set([...await this.listeners(), ...projectPorts(this.catalog), 8040, 5175]);

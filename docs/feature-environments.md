@@ -5,7 +5,7 @@ Feature environments give each Git feature branch a separate Compose project, se
 ## Requirements
 
 - DevHub is installed on the Ubuntu host and its CLI can reach the local Docker Engine at `/var/run/docker.sock`.
-- Docker Compose 2.30 or later is available through `docker compose`. The provider also uses Linux `flock` (util-linux).
+- Docker Compose 2.30 or later is available through `docker compose`. The provider also uses `flock` (util-linux) on Linux and `/usr/bin/lockf` on macOS, where native services are refused.
 - Git is available, and the user running DevHub can read the source repositories and write the selected worktree directory.
 - Available disk space and memory are sufficient for the recipe resource limits and container images.
 

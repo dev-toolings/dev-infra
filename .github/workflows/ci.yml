@@ -67,3 +67,59 @@ jobs:
 
       - name: Run tests
         run: bats tests
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Bash 3.2 syntax check
+        run: |
+          for script in bin/devhub install-remote.sh data/scripts/*.sh; do /bin/bash -n "$script"; done
+
+      - name: Backend tests
+        run: python3 tests/backend-isolated.py
+
+      - name: Install bats
+        run: brew install bats-core
+
+      - name: Bats tests
+        run: bats tests
+
+  postgres-image:
+    name: PostgreSQL image (${{ matrix.arch }})
+    # pgvector compiles different code on each architecture: build both.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build the image
+        run: docker compose --env-file .env.example -f compose.yml --profile core build postgres
+
+      - name: Use pgvector
+        run: |
+          image="$(docker compose --env-file .env.example -f compose.yml --profile core config --format json | jq -r .services.postgres.image)"
+          docker run -d --name pgvector-check -e POSTGRES_PASSWORD=test "$image"
+          # Over TCP: the server that initializes the data listens only on its socket.
+          for _ in $(seq 30); do docker exec pgvector-check pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
+          docker exec pgvector-check psql -U postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE EXTENSION vector" \
+            -c "SELECT '[1,2,3]'::vector <-> '[1,2,4]'::vector, '[1,2,3]'::halfvec(3) <-> '[1,2,4]'::halfvec(3)"

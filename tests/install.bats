@@ -53,7 +53,7 @@ case "$*" in
 esac
 SH
   chmod +x "$checkout/bin/devhub"
-  run bash "$checkout/data/scripts/check-feature-install.sh" /bin/false
+  run bash "$checkout/data/scripts/check-feature-install.sh" "$(command -v false)"
   [ "$status" -ne 0 ]
   [[ "$output" == *"lacks env bind"* ]]
   OLD_MCP=true run bash "$checkout/data/scripts/check-feature-install.sh" "$checkout/bin/devhub"

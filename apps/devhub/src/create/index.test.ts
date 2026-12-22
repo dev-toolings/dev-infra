@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import versions from "../../../../data/versions.json";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { pythonFiles } from "./python";
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function fixture({ installCode = 0, missingTool = "" } = {}) {
+function fixture({ installCode = 0, missingTool = "", platform = "linux" as NodeJS.Platform } = {}) {
   const root = mkdtempSync(join(tmpdir(), "devhub-create-")); dirs.push(root);
   const created: ProjectInput[] = [], commands: string[][] = [], imported: unknown[] = [], prepared: ImportPlan[] = [];
   const catalog = {
@@ -30,7 +31,7 @@ function fixture({ installCode = 0, missingTool = "" } = {}) {
   } as unknown as ImportPort;
   const operations = { submit: () => ({ state: "queued" }), execute: async () => ({ state: "succeeded" }) } as unknown as OperationsPort;
   const services: SharedServicesPort = {
-    ensure: async (id, version) => ({ container: version === "17" ? `infra-${id}-17` : `infra-${id}`, port: 5432, hostPort: 15432, ...(version === "17" ? { admin: "devhub" } : {}) }),
+    ensure: async (id, version) => ({ container: version === "16" ? `infra-${id}-16` : `infra-${id}`, port: 5432, hostPort: 15432, ...(version === "16" ? { admin: "devhub" } : {}) }),
     containerEnv: async () => "secret",
   };
   const run: Executor = async (argv) => {
@@ -39,7 +40,7 @@ function fixture({ installCode = 0, missingTool = "" } = {}) {
     if (argv[0] === "php") return { code: missingTool && argv[2]!.includes(missingTool) ? 1 : 0, stdout: "", stderr: "" };
     return argv.includes("install") ? { code: installCode, stdout: "", stderr: "registry down" } : { code: 0, stdout: "0.0.0.0:15432\n", stderr: "" };
   };
-  return { root, created, commands, imported, prepared, creator: new Creator({ catalog, discovery, imports, operations, services, run, infraDir: "/infra" }) };
+  return { root, created, commands, imported, prepared, creator: new Creator({ catalog, discovery, imports, operations, services, run, infraDir: "/infra", platform }) };
 }
 const input = (extra: Partial<CreateInput> = {}): CreateInput => ({ stack: "node", name: "Shop", rootId: "root-1", mode: "docker", options: {}, services: [], git: false, ...extra });
 
@@ -79,6 +80,15 @@ test("native mode writes a private env with host ports and keeps the password ou
   expect(commands.flat().join(" ")).not.toContain(password);
   expect(commands.some((argv) => argv.join(" ") === "bun install")).toBe(true);
   expect(created[0]!.components[0]).toMatchObject({ kind: "native", argv: ["bun", "run", "--hot", "src/index.ts"], envFiles: [".env"], health: { url: "http://127.0.0.1:4100/health" } });
+});
+
+test("macOS offers Docker only and refuses native mode before writing anything", async () => {
+  const { root, commands, creator } = fixture({ platform: "darwin" });
+  expect(creator.stacks().every((stack) => stack.modes.join() === "docker")).toBe(true);
+  expect(fixture().creator.stacks()[0]!.modes).toEqual(["docker", "native"]);
+  await expect(creator.plan(input({ mode: "native" }))).rejects.toMatchObject({ code: "native_unsupported" });
+  expect(commands).toEqual([]);
+  expect(existsSync(join(root, "shop"))).toBe(false);
 });
 
 test("a failed creation removes its folder so a retry starts clean", async () => {
@@ -139,30 +149,30 @@ test("native mode refuses a stack whose tools are missing, before anything is cr
 
 test("the plan offers each service in its catalog versions and defaults to the shared one", async () => {
   const { creator } = fixture();
-  const plan = await creator.plan(input({ services: ["postgres", "redis"], versions: { postgres: "17" } }));
+  const plan = await creator.plan(input({ services: ["postgres", "redis"] }));
   expect(plan.input.versions).toEqual({ postgres: "17", redis: "7" });
   await expect(creator.plan(input({ services: ["postgres"], versions: { postgres: "9" } }))).rejects.toThrow("Unknown version of PostgreSQL: 9");
 });
 
 test("a native project reaches another Postgres version on its instance, and MySQL gets a private database", async () => {
   const { root, commands, creator } = fixture();
-  await creator.apply(await creator.plan(input({ mode: "native", services: ["postgres", "mysql"], versions: { postgres: "17" } })), false);
+  await creator.apply(await creator.plan(input({ mode: "native", services: ["postgres", "mysql"], versions: { postgres: "16" } })), false);
   const env = readFileSync(join(root, "shop", ".env"), "utf8");
   expect(env).toMatch(/^DATABASE_URL=postgres:\/\/dh_shop:[a-f0-9]+@127\.0\.0\.1:15432\/dh_shop$/m);
   expect(env).toMatch(/^MYSQL_URL=mysql:\/\/dh_shop:[a-f0-9]+@127\.0\.0\.1:15432\/dh_shop$/m);
-  expect(commands.find((argv) => argv.includes("provision"))?.slice(-2)).toEqual(["infra-postgres-17", "devhub"]);
+  expect(commands.find((argv) => argv.includes("provision"))?.slice(-2)).toEqual(["infra-postgres-16", "devhub"]);
   expect(commands.find((argv) => argv.some((item) => item.endsWith("provision-mysql-db.sh")))?.slice(2, 4)).toEqual(["infra-mysql", "dh_shop"]);
 });
 
 test("a Docker project joins the containers of its versions", async () => {
   const { creator, prepared } = fixture();
-  await creator.apply(await creator.plan(input({ services: ["postgres", "rabbitmq"], versions: { postgres: "17" } })), false);
+  await creator.apply(await creator.plan(input({ services: ["postgres", "rabbitmq"], versions: { postgres: "16" } })), false);
   const plan = prepared[0]!;
-  expect(plan.infra).toEqual(["infra-postgres-17", "infra-rabbitmq"]);
-  expect(plan.databaseHost).toBe("infra-postgres-17");
+  expect(plan.infra).toEqual(["infra-postgres-16", "infra-rabbitmq"]);
+  expect(plan.databaseHost).toBe("infra-postgres-16");
   expect(plan.databaseAdmin).toBe("devhub");
   expect(plan.linkedEnv?.RABBITMQ_URL).toBe("amqp://secret:secret@infra-rabbitmq:5432/%2F");
-  expect(plan.project.components[0]?.compose?.managed?.infra).toEqual(["infra-postgres-17", "infra-rabbitmq"]);
+  expect(plan.project.components[0]?.compose?.managed?.infra).toEqual(["infra-postgres-16", "infra-rabbitmq"]);
 });
 
 test("two long project names keep separate MySQL databases within the name limit", async () => {
@@ -239,10 +249,11 @@ test("a Python project runs on the exact patch of its line, with uv copied from 
 test("the chosen release lines reach the image and the dependencies, and only where they apply", async () => {
   const { root, creator } = fixture();
   const plan = await creator.plan(input({ stack: "php", options: { phpVersion: "8.4", symfonyVersion: "8.1" } }));
-  expect(plan.docker!.dockerfile).toContain("ARG PHP_VERSION=8.4.28\n");
+  const image = versions.lines.php["8.4"];
+  expect(plan.docker!.dockerfile).toContain(`ARG PHP_VERSION=${/-php([\d.]+)-/.exec(image)![1]}\n`);
   expect(plan.docker!.dockerfile).toContain('ARG SYSTEM_PACKAGES=""\n');
   expect(plan.docker!.dockerfile).toContain("FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_VERSION}-${DEBIAN_RELEASE} AS base\n");
-  expect(plan.docker!.image).toBe("dunglas/frankenphp:1.14.0-php8.4.28-trixie");
+  expect(plan.docker!.image).toBe(image);
   await creator.apply(plan, false);
   expect(readFileSync(join(root, "shop/Dockerfile"), "utf8")).toBe(plan.docker!.dockerfile);
   expect(JSON.parse(readFileSync(join(root, "shop/composer.json"), "utf8")).require["symfony/runtime"]).toStartWith("8.1.");

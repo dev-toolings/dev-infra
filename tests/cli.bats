@@ -160,6 +160,16 @@ SH
   done
 }
 
+@test "up and restart work with the system Bash, 3.2 on macOS" {
+  for arguments in up restart 'up --with proxy' 'restart --with proxy'; do
+    : > "$DOCKER_CALLS"
+    # Intentional splitting of the command and its options for this fixture.
+    run /bin/bash "$REPO_DIR/bin/devhub" $arguments
+    [ "$status" -eq 0 ]
+    grep -Fx "compose --env-file $DEVHUB_DIR/.env -f $DEVHUB_DIR/compose.yml up -d" "$DOCKER_CALLS"
+  done
+}
+
 @test "up and down include service instances, and a failing instance does not stop the reconnect" {
   export INSTANCE=infra-postgres-17
   run "$REPO_DIR/bin/devhub" down

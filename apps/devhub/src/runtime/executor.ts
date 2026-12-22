@@ -21,7 +21,10 @@ const trustedGitEnvironment = new Map([
 // Children run in their own process groups, so nothing but this set reaches them at shutdown.
 const running = new Set<number>();
 let shuttingDown = false;
-const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => { try { process.kill(-pid, signal); return true; } catch { return false; } };
+/** False once the group is gone. macOS answers EPERM while its killed processes still wait to be reaped: they are not gone yet. */
+const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
+  try { process.kill(-pid, signal); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+};
 async function groupsExited(pids: number[], waitMs: number): Promise<boolean> {
   const deadline = Date.now() + waitMs;
   while (pids.some((pid) => signalGroup(pid, 0))) {

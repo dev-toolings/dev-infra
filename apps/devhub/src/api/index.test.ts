@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DevHubError, type AppServices, type ContainerLogLine, type FollowHandle, type Operation, type Project } from "@devhub/contracts";
 import type { LogEntry } from "@devhub/contracts";
@@ -13,7 +14,7 @@ const project: Project = {
 
 function setup(now = () => Date.now()) {
   const follow = { start: async (_id: string, _since: string | undefined, _onLine: (line: ContainerLogLine) => void): Promise<FollowHandle> => ({ stop() {}, done: Promise.resolve(0) }) };
-  const stateDir = mkdtempSync(join("/dev/shm", "devhub-api-test-")); fixtures.push(stateDir);
+  const stateDir = mkdtempSync(join(realpathSync(tmpdir()), "devhub-api-test-")); fixtures.push(stateDir);
   const code = "PAIRING_TEST_CODE_" + "x".repeat(40);
   const calls: unknown[][] = [];
   const operations: Operation[] = [];

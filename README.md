@@ -59,7 +59,8 @@ Registering a project does not move it, change its Compose identity or adopt
 unmatched containers. Unregistering removes catalog metadata only.
 
 Project-manager dependencies are installed with Bun using the committed lockfile.
-Native process management targets Linux user systemd services. The controller
+The manager runs on Linux and macOS. Native process management needs Linux user
+systemd services: on macOS, projects run in Docker. The controller
 uses a loopback listener and a one-time local pairing code; project execution
 runs trusted local code and does not provide a hostile-code sandbox. Image
 maintenance is a separate, explicit workflow with a source preview, candidate
@@ -100,7 +101,7 @@ duplication.
 
 | Service | Container | Port(s) | UI | Profile |
 |---|---|---|---|---|
-| PostgreSQL 17 | `infra-postgres` | `5432` | - | core |
+| PostgreSQL 17 with pgvector | `infra-postgres` | `5432` | - | core |
 | MySQL 8 | `infra-mysql` | `3306` | - | core |
 | MariaDB 12 | `infra-mariadb` | `3307` | - | core |
 | Redis 7 | `infra-redis` | `6379` | - | core |
@@ -111,9 +112,16 @@ duplication.
 | RabbitMQ 4 | `infra-rabbitmq` | `5672` / `15672` | [localhost:15672](http://localhost:15672) | async |
 | Caddy 2 | `infra-caddy` | `80` (host network, loopback only) | `http://<project>.localhost` | proxy |
 
-A project can ask for another version of a service. It gets its own instance, created on
-demand and shared by the projects on that version: `infra-postgres-17`, with its own volume
-and a free loopback port. `devhub up`, `down` and `ps` include these instances.
+The [shared PostgreSQL image](data/postgres/Dockerfile) builds pgvector against the same
+Alpine server version. Run `docker compose --profile core build postgres` when updating
+the image. Replacing the container keeps its existing PostgreSQL 17 volume and briefly
+disconnects clients. An administrator enables `CREATE EXTENSION IF NOT EXISTS vector`
+only in databases that need it.
+
+Projects requesting another version share a separate instance such as `infra-postgres-16`,
+with its own volume and a free loopback port. Existing registrations for
+`infra-postgres-17` keep their original instance. New PostgreSQL 17 projects use
+`infra-postgres`. `devhub up`, `down` and `ps` include these instances.
 
 ## Profiles
 
@@ -130,7 +138,7 @@ devhub up                  # core + async (RabbitMQ)
 ## Requirements
 
 - Docker Engine 24+ with Compose v2
-- Bash
+- Bash (the 3.2 of macOS is enough)
 - `jq` (for `devhub open` and `devhub doctor`)
 - Optional: `make`, `xdg-open` (Linux) or `open` (macOS)
 
@@ -138,8 +146,9 @@ devhub up                  # core + async (RabbitMQ)
 
 ### Install the feature CLI
 
-Use Ubuntu, Git, Bun (tested with 1.4.4), Make, jq, flock, a local Linux Docker
-Engine and Compose 2.30 or later. Verify the SHA-256 against the digest supplied
+Use Ubuntu or macOS, Git, Bun (tested with 1.4.4), Make, jq, a local Docker Engine
+reachable at `/var/run/docker.sock` and Compose 2.30 or later. Ubuntu also needs flock;
+macOS ships its own lock tool. Native services and the idle timer need Linux. Verify the SHA-256 against the digest supplied
 with the candidate. Extract into a fresh directory. Keep it in place because
 the installed executable links back to it.
 

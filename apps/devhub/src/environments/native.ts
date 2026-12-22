@@ -6,6 +6,7 @@ import { networkInterfaces } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DevHubError, type Component, type Environment, type Executor, type NativeService, type Project, type Recipe } from "@devhub/contracts";
 import { Runtime } from "../runtime";
+import { assertNativeSupported } from "../platform";
 import { hostExecutor } from "./docker";
 import { inside, recipeError } from "./recipe";
 import { originTarget, originUrl, privateAddress } from "./service-origins";
@@ -112,6 +113,7 @@ async function probe(host: string, port: number, healthPath?: string): Promise<b
 type Options = {
   run: Executor;
   stateDir: string;
+  platform?: NodeJS.Platform;
   allocatePort?: typeof allocatePort;
   interfaceAddresses?: typeof interfaceAddresses;
   probe?: typeof probe;
@@ -151,6 +153,7 @@ export class MissionNative {
   /** The caller holds the shared allocation lock until this reservation is persisted. */
   async reserve(env: Environment, recipe: Recipe, existing: Environment[]): Promise<void> {
     if (!recipe.native?.length) return;
+    assertNativeSupported(this.options.platform);
     if (recipe.isolation === "hardened") recipeError("Hardened isolation forbids native services");
     const callbacks = callbackTargets(recipe);
     const bridge = callbacks.size ? await this.bridgeHost() : LOOPBACK;

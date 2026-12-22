@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DevHubError, type CatalogPort, type CreateInput, type CreateMode, type CreatePlan, type DockerCustom, type Toolchain, type CreatePort, type CreateResult, type DiscoveryPort, type Executor, type ImportPlan, type ImportPort, type OperationsPort, type ServiceInstance, type SharedServicesPort, type Project, type ProjectInput, type StackDefinition } from "@devhub/contracts";
 import { gitRun } from "../git";
+import { assertNativeSupported, supportsNative } from "../platform";
 import { redactText } from "../operations/logger";
 import versions from "../../../../data/versions.json";
 import { assertProjectAvailable, databaseName, DEFAULT_CONTAINER_PORT, FIRST_PORT, renderDockerfile, type ProdStage } from "../imports";
@@ -16,7 +17,7 @@ import { phpFiles } from "./php";
 import { pythonFiles } from "./python";
 import { serviceContainer } from "../services";
 
-type Options = { catalog: CatalogPort; discovery: DiscoveryPort; imports: ImportPort; operations: OperationsPort; services: SharedServicesPort; run: Executor; infraDir: string };
+type Options = { catalog: CatalogPort; discovery: DiscoveryPort; imports: ImportPort; operations: OperationsPort; services: SharedServicesPort; run: Executor; infraDir: string; platform?: NodeJS.Platform };
 /** What the selected services give the project: the containers its network joins and the variables that reach them. */
 type Links = { infra: string[]; env: Record<string, string>; postgres?: ServiceInstance };
 const MYSQL_USER_LIMIT = 32;
@@ -202,12 +203,16 @@ export class Creator implements CreatePort {
   /** Ports of creations still in progress: they are not listening or registered yet. */
   private readonly pending = new Set<number>();
   constructor(private readonly options: Options) {}
-  stacks(): StackDefinition[] { return structuredClone(STACKS); }
+  /** The panel offers only the modes this machine can run. */
+  stacks(): StackDefinition[] {
+    return structuredClone(STACKS).map((stack) => ({ ...stack, modes: stack.modes.filter((mode) => mode !== "native" || supportsNative(this.options.platform)) }));
+  }
 
   async plan(input: CreateInput, draft = false): Promise<CreatePlan> {
     const { catalog, discovery } = this.options;
     const stack = STACKS.find((item) => item.id === input.stack) ?? fail(`Unknown stack: ${input.stack}`);
     if (!stack.modes.includes(input.mode)) fail(`Unknown mode: ${input.mode}`);
+    if (input.mode === "native") assertNativeSupported(this.options.platform);
     const options: Record<string, string> = {};
     for (const option of stack.options) {
       // Options are in dependency order, so the one a `when` looks at is already resolved.
