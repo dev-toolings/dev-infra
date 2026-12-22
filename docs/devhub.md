@@ -150,7 +150,8 @@ and report Postgres and Redis in `/health`. The clients of other services are yo
 | `native` | A user systemd service, with no isolation from your session | `.env` in the project, mode 600, ignored by Git |
 
 Both modes get a dedicated port and, with Postgres, a private database and role.
-Native mode needs Linux and the runtime on your machine.
+Native mode needs Linux and the runtime on your machine. On macOS, DevHub refuses it and
+the panel offers Docker only.
 
 ## Import a Hono project
 
@@ -327,9 +328,15 @@ paired session can browse folder names on the whole disk, except protected DevHu
 data. Dot folders and symbolic links are not listed: type their path instead. The
 disk root cannot be approved.
 
-The manager runs on Linux, which includes WSL2 (Windows drives are under `/mnt/c`).
-It does not start on macOS or native Windows yet: the catalog reads `/proc`, the state
-checks need `process.getuid`, and `bin/devhub` needs Bash.
+The manager runs on macOS and on Linux, which includes WSL2 (Windows drives are under
+`/mnt/c`). It does not start on native Windows: the state checks need `process.getuid`,
+and `bin/devhub` needs Bash. What differs on macOS:
+
+- Native components and the idle timer need systemd, so they are refused. Use Docker mode.
+- Port checks see the listeners of your user, Docker's published ports included, but not
+  those of system services.
+- `XDG_STATE_HOME` cannot go through a symbolic link, and `/tmp` and `/var` are links:
+  write `/private/tmp` or `/private/var`.
 
 ## Check pinned versions
 

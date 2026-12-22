@@ -5,6 +5,11 @@ import { join, resolve } from "node:path";
 import { DevHubError, type Action, type CatalogPort, type ExecResult, type Operation, type OperationClaim, type Project, type ProjectInput, type Root } from "@devhub/contracts";
 import { makeComposeFiles } from "./compose";
 import { Discovery } from "./index";
+import { LISTENERS_COMMAND } from "../platform";
+
+/** What the listener command of this host prints. */
+const listening = (...ports: number[]) => ports.map((port) => process.platform === "darwin"
+  ? `n127.0.0.1:${port}` : `LISTEN 0 128 127.0.0.1:${port} 0.0.0.0:*`).join("\n");
 
 const dirs: string[] = [];
 function fixture() { const root = mkdtempSync(join(tmpdir(), "devhub-discovery-")); dirs.push(root); return root; }
@@ -58,7 +63,7 @@ test("preview refuses an uppercase --id before anything is planned", async () =>
 
 test("preview is side effect free and apply registers a Vite component with strict port", async () => {
   const root = fixture(); const path = viteFixture(root); const catalog = new MemoryCatalog(); catalog.addRoot(root);
-  const run = async (argv: string[]) => { expect(argv).toEqual(["ss", "-H", "-ltn"]); return response(""); };
+  const run = async (argv: string[]) => { expect(argv).toEqual(LISTENERS_COMMAND); return response(""); };
   const discovery = new Discovery({ catalog, run });
   const plan = await discovery.preview({ path, name: "Shop", preset: "native" });
   expect(plan.files).toEqual([]);
@@ -73,7 +78,7 @@ test("preview is side effect free and apply registers a Vite component with stri
 test("apply rechecks listener conflicts before registration", async () => {
   const root = fixture(); const path = viteFixture(root); const catalog = new MemoryCatalog(); catalog.addRoot(root);
   let occupied = false;
-  const discovery = new Discovery({ catalog, run: async () => response(occupied ? "LISTEN 0 128 127.0.0.1:5173 0.0.0.0:*\n" : "") });
+  const discovery = new Discovery({ catalog, run: async () => response(occupied ? listening(5173) : "") });
   const plan = await discovery.preview({ path, name: "Shop", preset: "native" }); occupied = true;
   await expect(discovery.apply(plan.id)).rejects.toMatchObject({ code: "port_conflict" });
   expect(catalog.listProjects()).toHaveLength(0);
@@ -103,7 +108,7 @@ test("monorepo preview groups a Compose PHP backend and native Vite frontend", a
   const discovery = new Discovery({ catalog, run: async (argv) => {
     if (argv[0] === "docker" && argv[1] === "context") return response(JSON.stringify([{ Endpoints: { docker: { Host: "unix:///var/run/docker.sock" } } }]));
     if (argv[0] === "docker" && argv[1] === "ps") return response("");
-    if (argv[0] === "ss") return response("");
+    if (argv[0] === LISTENERS_COMMAND[0]) return response("");
     throw new Error(`Unexpected inspection command: ${argv.join(" ")}`);
   } });
   const detection = await discovery.inspect(root);
@@ -146,8 +151,8 @@ test("finds Makefile Compose inputs and bounded aliases without exposing private
   const discovery = new Discovery({ catalog, run: async (argv) => {
     if (argv[1] === "context") return response(JSON.stringify([{ Endpoints: { docker: { Host: "unix:///var/run/docker.sock" } } }]));
     if (argv[1] === "ps") return response();
-    expect(argv[0]).toBe("ss");
-    return response("LISTEN 0 128 127.0.0.1:8082 0.0.0.0:*");
+    expect(argv[0]).toBe(LISTENERS_COMMAND[0]);
+    return response(listening(8082));
   } });
   const detected = await discovery.inspect(root);
   expect(detected.composeFiles).toEqual(["docker/local/workspace.yml", "docker/local/override.yml"]);
@@ -178,7 +183,7 @@ test("uses Compose labels for nonstandard files and marks runtime port contradic
         State: { Running: true }, NetworkSettings: { Ports: { "8080/tcp": [{ HostPort: "8382" }], "9000/tcp": [{ HostPort: "9000" }] } },
       }]));
     }
-    return response("LISTEN 0 128 127.0.0.1:8382 0.0.0.0:*\nLISTEN 0 128 127.0.0.1:9000 0.0.0.0:*");
+    return response(listening(8382, 9000));
   } });
   const detected = await discovery.inspect(root);
   expect(detected.composeFiles).toEqual(["docker/local/compose-custom.yml"]);
@@ -223,7 +228,7 @@ test("project .env Compose controls are rejected without exposing values", async
 
 test("Vite listener scan must succeed and does not guess when unavailable", async () => {
   const root = fixture(); const path = viteFixture(root); const catalog = new MemoryCatalog(); catalog.addRoot(root);
-  const discovery = new Discovery({ catalog, run: async () => response("", 1) });
+  const discovery = new Discovery({ catalog, run: async () => response("", 2) });
   await expect(discovery.preview({ path, name: "Shop", preset: "native" })).rejects.toMatchObject({ code: "inspection_unavailable" });
 });
 

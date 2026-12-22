@@ -12,7 +12,7 @@ import { pythonFiles } from "./python";
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function fixture({ installCode = 0, missingTool = "" } = {}) {
+function fixture({ installCode = 0, missingTool = "", platform = "linux" as NodeJS.Platform } = {}) {
   const root = mkdtempSync(join(tmpdir(), "devhub-create-")); dirs.push(root);
   const created: ProjectInput[] = [], commands: string[][] = [], imported: unknown[] = [], prepared: ImportPlan[] = [];
   const catalog = {
@@ -39,7 +39,7 @@ function fixture({ installCode = 0, missingTool = "" } = {}) {
     if (argv[0] === "php") return { code: missingTool && argv[2]!.includes(missingTool) ? 1 : 0, stdout: "", stderr: "" };
     return argv.includes("install") ? { code: installCode, stdout: "", stderr: "registry down" } : { code: 0, stdout: "0.0.0.0:15432\n", stderr: "" };
   };
-  return { root, created, commands, imported, prepared, creator: new Creator({ catalog, discovery, imports, operations, services, run, infraDir: "/infra" }) };
+  return { root, created, commands, imported, prepared, creator: new Creator({ catalog, discovery, imports, operations, services, run, infraDir: "/infra", platform }) };
 }
 const input = (extra: Partial<CreateInput> = {}): CreateInput => ({ stack: "node", name: "Shop", rootId: "root-1", mode: "docker", options: {}, services: [], git: false, ...extra });
 
@@ -79,6 +79,15 @@ test("native mode writes a private env with host ports and keeps the password ou
   expect(commands.flat().join(" ")).not.toContain(password);
   expect(commands.some((argv) => argv.join(" ") === "bun install")).toBe(true);
   expect(created[0]!.components[0]).toMatchObject({ kind: "native", argv: ["bun", "run", "--hot", "src/index.ts"], envFiles: [".env"], health: { url: "http://127.0.0.1:4100/health" } });
+});
+
+test("macOS offers Docker only and refuses native mode before writing anything", async () => {
+  const { root, commands, creator } = fixture({ platform: "darwin" });
+  expect(creator.stacks().every((stack) => stack.modes.join() === "docker")).toBe(true);
+  expect(fixture().creator.stacks()[0]!.modes).toEqual(["docker", "native"]);
+  await expect(creator.plan(input({ mode: "native" }))).rejects.toMatchObject({ code: "native_unsupported" });
+  expect(commands).toEqual([]);
+  expect(existsSync(join(root, "shop"))).toBe(false);
 });
 
 test("a failed creation removes its folder so a retry starts clean", async () => {

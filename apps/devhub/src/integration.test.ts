@@ -9,6 +9,7 @@ import { composeServices, type ManagerModules } from "./main";
 import { Catalog } from "./catalog/index";
 import { Discovery } from "./discovery/index";
 import { Runtime } from "./runtime/index";
+import { LISTENERS_COMMAND } from "./platform";
 import { Operations } from "./operations/index";
 import { createApp } from "./api/index";
 import { Maintenance } from "./security/index";
@@ -38,7 +39,7 @@ async function fakeExecutor(argv: string[]): Promise<ExecResult> {
   if (line.startsWith("docker ps -a")) return ok(JSON.stringify({ ID: containerId, Names: "shop-php-1", Image: "php:8.3-fpm", State: started ? "running" : "exited", Labels: "" }));
   if (argv[0] === "docker" && argv[1] === "inspect") return ok(JSON.stringify([{ Id: containerId, Image: `sha256:${"b".repeat(64)}`, State: { Status: started ? "running" : "exited" }, Config: { Image: "php:8.3-fpm", Labels: composeLabels() } }]));
   if (argv[0] === "docker" && argv[1] === "stats") return ok(JSON.stringify({ ID: containerId, MemUsage: "10MiB / 1GiB", CPUPerc: "0.5%" }));
-  if (line === "ss -H -ltn") return ok("LISTEN 0 4096 127.0.0.1:5173 0.0.0.0:*\n");
+  if (line === LISTENERS_COMMAND.join(" ")) return ok(process.platform === "darwin" ? "p1\nf3\nn127.0.0.1:5173\n" : "LISTEN 0 4096 127.0.0.1:5173 0.0.0.0:*\n");
   if (argv[0] === "docker" && argv[1] === "compose") {
     if (argv.includes("ps")) return ok(JSON.stringify([{ ID: containerId, State: started ? "running" : "exited", Labels: composeLabels() }]));
     if (argv.includes("config")) return ok(JSON.stringify({ services: { php: {} } }));
@@ -64,7 +65,9 @@ beforeAll(() => {
   writeFileSync(join(backend, "compose.yml"), "services:\n  php:\n    image: php:8.3-fpm\n");
   writeFileSync(join(backend, ".env"), "APP_SECRET=do-not-leak\nCOMPOSE_PROJECT_NAME=shop\n");
   writeFileSync(join(frontend, "package.json"), JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: "^7.0.0" } }));
-  const modules = { Catalog, Discovery, Runtime, Operations, Maintenance, Imports, Creator, Versions } as unknown as ManagerModules;
+  // The fake systemd stands for a Linux host.
+  class LinuxRuntime extends Runtime { constructor(options: ConstructorParameters<typeof Runtime>[0]) { super({ ...options, platform: "linux" }); } }
+  const modules = { Catalog, Discovery, Runtime: LinuxRuntime, Operations, Maintenance, Imports, Creator, Versions } as unknown as ManagerModules;
   services = composeServices(modules, fakeExecutor, state, CHECKOUT_DIR);
   services.catalog.addRoot(root, "Projects");
 });

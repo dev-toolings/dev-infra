@@ -207,6 +207,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs:watch` scripts. The Markdown guides stay in `docs/`.
 
 ### Fixed
+- The project manager starts on macOS, in Docker mode. It no longer reads `/proc` or calls
+  `ss` and `flock` there. Native mode needs systemd and is refused with a clear message.
+- On macOS, a project could mount the Docker socket through its real path or another
+  spelling. Links, hard links and the OrbStack and Docker Desktop sockets are now refused.
+- `devhub up` and `devhub restart` work with Bash 3.2, the version macOS ships. `restart`
+  used to stop the services and then fail before starting them again.
+- The CI also runs the backend and Bats tests on macOS.
 - Native callbacks find the Docker bridge gateway while docker0 has no carrier.
 - A literal `$` or `\` in a Compose file or a recipe variable reaches the container
   unchanged instead of doubled.

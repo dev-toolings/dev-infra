@@ -32,7 +32,7 @@ for check in git compose engine flock timer; do
     git) echo "Install Git on this host." >&2 ;;
     compose) echo "Install Docker Compose 2.30 or later." >&2 ;;
     engine) echo "Check access to the local Linux Docker Engine at /var/run/docker.sock." >&2 ;;
-    flock) echo "Install flock (util-linux)." >&2 ;;
+    flock) echo "Install flock (util-linux). On macOS, DevHub uses /usr/bin/lockf, which comes with the system." >&2 ;;
   esac
   failed=1
 done

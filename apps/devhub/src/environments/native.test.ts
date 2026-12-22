@@ -52,7 +52,7 @@ function fixture(ports = [14001, 14001, 14002, 14003]) {
     } else if (action !== "daemon-reload") throw new Error("Unexpected fixture systemd action");
     return success();
   };
-  const native = new MissionNative({ run, stateDir, allocatePort: async () => ports.shift() ?? 0,
+  const native = new MissionNative({ run, stateDir, platform: "linux", allocatePort: async () => ports.shift() ?? 0,
     interfaceAddresses: (name) => name === "docker0" ? ["172.20.0.1"] : [],
     probe: async (...args) => { probes.push(args); return true; } });
   const recipe = parseRecipe({
