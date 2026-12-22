@@ -207,6 +207,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs:watch` scripts. The Markdown guides stay in `docs/`.
 
 ### Fixed
+- DevHub and new Node projects use Hono 4.13.28. DevHub ran 4.13.14, which has six known
+  advisories.
 - `devhub versions` also reads the Packagist advisories, the ones Composer uses to refuse an
   install. A refused PHP pin showed as outdated, and now shows as vulnerable.
 - New Laravel and Symfony projects start again. Composer refused `laravel/octane` and four
