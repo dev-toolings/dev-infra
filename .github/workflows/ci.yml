@@ -67,3 +67,31 @@ jobs:
 
       - name: Run tests
         run: bats tests
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Bash 3.2 syntax check
+        run: |
+          for script in bin/devhub install-remote.sh data/scripts/*.sh; do /bin/bash -n "$script"; done
+
+      - name: Backend tests
+        run: python3 tests/backend-isolated.py
+
+      - name: Install bats
+        run: brew install bats-core
+
+      - name: Bats tests
+        run: bats tests

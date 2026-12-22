@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -38,7 +39,7 @@ afterEach(() => {
 });
 
 function sandbox() {
-  const root = mkdtempSync(join("/var/tmp", "devhub-state-test-"));
+  const root = mkdtempSync(join(realpathSync("/var/tmp"), "devhub-state-test-"));
   fixtures.push(root);
   const home = join(root, "home");
   mkdirSync(home, { mode: 0o700 });
@@ -232,7 +233,7 @@ test("default infrastructure path is rejected without creating state in the chec
 
 for (const kind of ["infra", "configured", "installer", "alias"] as const) {
   test(`state ancestor refuses ${kind} before chmod`, () => {
-    const root = mkdtempSync("/var/tmp/devhub-overlap-"); fixtures.push(root);
+    const root = mkdtempSync(join(realpathSync("/var/tmp"), "devhub-overlap-")); fixtures.push(root);
     const home = join(root, "home"), parent = join(root, "state"), target = join(parent, "checkout");
     mkdirSync(home, {mode:0o700}); mkdirSync(parent, {mode:0o700}); mkdirSync(target, {mode:0o755});
     chmodSync(parent,0o700); chmodSync(target,0o755);

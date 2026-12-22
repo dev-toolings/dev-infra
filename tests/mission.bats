@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 
 setup() {
+  # macOS reaches its temporary folder through a symlink, which the state checks refuse.
+  BATS_TEST_TMPDIR="$(cd -P "$BATS_TEST_TMPDIR" && pwd)"
   export DEVHUB_HOME_BIN="$BATS_TEST_DIRNAME/../bin/devhub"
   export HOME="$BATS_TEST_TMPDIR/home" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
   export XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/runtime" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
